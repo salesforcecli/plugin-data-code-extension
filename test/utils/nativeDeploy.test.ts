@@ -678,7 +678,7 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
       createDeployment: async (metadata) => {
         order.push('createDeployment');
         createdMetadata.push(metadata);
-        return { fileUploadUrl: 'https://upload.example/put?a=1&amp;b=2' };
+        return { fileUploadUrl: 'https://upload.example/put?a=1&amp;b=2', version: '1' };
       },
       zip: async () => {
         order.push('zip');
@@ -723,7 +723,7 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
       success: true,
       codeType: 'script',
       name: 'my_script',
-      version: '2.0.0',
+      version: '1',
       status: 'Deployed',
     });
     // Order preserved: create -> zip -> upload -> poll -> data transform.

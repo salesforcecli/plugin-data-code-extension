@@ -76,6 +76,7 @@ export type CodeExtensionMetadata = {
 
 export type CreateDeploymentResponse = {
   fileUploadUrl: string;
+  version: string;
 };
 
 export type Permission = { dlo?: string[]; dmo?: string[] };
@@ -916,7 +917,7 @@ export class NativeDeployer {
       success: true,
       codeType: packageType,
       name: metadata.name,
-      version: metadata.version,
+      version: deployment.version,
       status,
     };
   }

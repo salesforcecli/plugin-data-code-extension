@@ -62,7 +62,7 @@ export abstract class DeployBase<TFlags extends BaseDeployFlags = BaseDeployFlag
     'package-version': Flags.string({
       summary: messages.getMessage('flags.packageVersion.summary'),
       description: messages.getMessage('flags.packageVersion.description'),
-      required: true,
+      required: false,
       parse: (input) => {
         if (input.length === 0)
           throw new SfError(messages.getMessage('error.flagEmpty', ['package-version']), 'InvalidFlagValue');
