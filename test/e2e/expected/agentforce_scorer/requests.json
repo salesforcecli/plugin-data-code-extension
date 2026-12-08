@@ -1,0 +1,24 @@
+[
+  {
+    "method": "POST",
+    "path": "/services/data/v67.0/ssot/data-custom-code",
+    "body": {
+      "label": "smoke_scorer",
+      "name": "smoke_scorer",
+      "description": "Smoke test scorer",
+      "version": "1.0.0",
+      "computeType": "Standard_2XL",
+      "codeType": "function",
+      "invokeOptions": ["AgentforceScorer"]
+    }
+  },
+  {
+    "method": "PUT",
+    "path": "/upload/smoke_scorer",
+    "zipEntries": ["config.json", "entrypoint.py", "tests/test.json"]
+  },
+  {
+    "method": "GET",
+    "path": "/services/data/v63.0/ssot/data-custom-code/smoke_scorer"
+  }
+]
