@@ -89,7 +89,8 @@ const DATA_ACCESS_METHODS = new Set(['read_dlo', 'read_dmo', 'write_to_dlo', 'wr
 const STREAMING_READ_METHODS = new Set(['read_dlo_deltas', 'read_dmo_deltas']);
 const STREAMING_WRITE_METHODS = new Set(['write_dlo_deltas', 'write_dmo_deltas']);
 
-const EXCLUDED_PACKAGES = new Set<string>(['datacustomcode', 'pyspark']);
+// Import names plus PyPI names: pipreqs >= 0.6 reports `import datacustomcode` as salesforce-data-customcode.
+const EXCLUDED_PACKAGES = new Set<string>(['datacustomcode', 'salesforce-data-customcode', 'pyspark']);
 
 /** Mirror of `datacustomcode/scan.py:get_sdk_config_path`. */
 export function getSdkConfigPath(baseDirectory: string): string {

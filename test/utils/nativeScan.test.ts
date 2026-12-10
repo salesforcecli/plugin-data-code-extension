@@ -380,6 +380,18 @@ describe('nativeScan: scanFileForImports', () => {
     await fs.rm(tmp, { recursive: true, force: true });
   });
 
+  it('drops the SDK and PySpark when pipreqs reports them by distribution name', async () => {
+    // pipreqs >= 0.6 maps `import datacustomcode` to its PyPI name, salesforce-data-customcode.
+    setPipreqsMock(async () => 'pandas\nsalesforce-data-customcode\nPySpark\n');
+
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'imports-'));
+    const file = path.join(tmp, 'entrypoint.py');
+    await fs.writeFile(file, 'import pandas\nfrom datacustomcode.client import Client\nimport pyspark\n');
+    const imports = await scanFileForImports(file);
+    expect([...imports]).to.deep.equal(['pandas']);
+    await fs.rm(tmp, { recursive: true, force: true });
+  });
+
   it('handles multi-name import statements', async () => {
     setPipreqsMock(async () => 'pandas\nnumpy\n');
 
