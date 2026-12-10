@@ -1,3 +1,10 @@
+## [2.0.1](https://github.com/salesforcecli/plugin-data-code-extension/compare/2.0.0...2.0.1) (2026-12-10)
+
+### Bug Fixes
+
+- **deps:** bump ws, cross-spawn, websocket-driver, and @types/node ([190c11d](https://github.com/salesforcecli/plugin-data-code-extension/commit/190c11dbc5b9d9798de8967985e6b2296fb1bc30))
+- drop the SDK from requirements.txt when pipreqs reports its PyPI name ([6b6fc11](https://github.com/salesforcecli/plugin-data-code-extension/commit/6b6fc11878f8d9ca64d345b8d311bb399ba52be0))
+
 # [2.0.0](https://github.com/salesforcecli/plugin-data-code-extension/compare/1.7.0...2.0.0) (2026-11-25)
 
 ### Features
