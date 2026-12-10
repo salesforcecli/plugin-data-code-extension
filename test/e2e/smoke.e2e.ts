@@ -134,6 +134,18 @@ function parseRunResult(stdout: string): unknown {
   return JSON.parse(match[1]) as unknown;
 }
 
+/** Whether the installed Python SDK ships `templates/<relPath>` (newer features are skipped on older SDKs). */
+function sdkHasTemplate(relPath: string): boolean {
+  const script = 'import datacustomcode, os; print(os.path.dirname(datacustomcode.__file__))';
+  for (const python of ['python3', 'python']) {
+    const result = spawnSync(python, ['-c', script], { encoding: 'utf8' });
+    if (result.status === 0) {
+      return existsSync(path.join(result.stdout.trim(), 'templates', relPath));
+    }
+  }
+  return false;
+}
+
 function requestsSince(start: number): RecordedRequest[] {
   return mock.requests.slice(start);
 }
@@ -476,6 +488,8 @@ describe('e2e smoke', function () {
       expect(readJson(path.join(pkg, '.datacustomcode_proj', 'sdk_config.json'))).to.deep.include({
         type: 'function',
       });
+      // Other features' template folders must not leak into the package.
+      expect(existsSync(path.join(pkg, 'agentforce_scorer')), 'agentforce_scorer').to.equal(false);
     });
 
     it('scan updates config.json', async () => {
@@ -538,6 +552,90 @@ describe('e2e smoke', function () {
         cwd
       );
       expectMatches('function/requests.json', requestsSince(start));
+    });
+  });
+
+  describe('function (AgentforceScorer)', () => {
+    let cwd: string;
+    let pkg: string;
+
+    before(function () {
+      // Released SDKs up to 7.x don't ship the scorer template.
+      if (!sdkHasTemplate(path.join('function', 'agentforce_scorer'))) this.skip();
+      cwd = path.join(workDir, 'agentforce_scorer');
+      pkg = path.join(cwd, 'pkg');
+      mkdirSync(cwd);
+    });
+
+    it('init scaffolds an AgentforceScorer function without chunking files', async () => {
+      await runOk(
+        ['data-code-extension', 'function', 'init', '--package-dir', pkg, '--use-in-feature', 'AgentforceScorer'],
+        cwd
+      );
+      for (const f of ['payload/entrypoint.py', 'payload/config.json', 'payload/tests/test.json', 'requirements.txt']) {
+        expect(existsSync(path.join(pkg, f)), f).to.equal(true);
+      }
+      for (const f of ['payload/utility.py', 'example', 'chunking', 'agentforce_scorer']) {
+        expect(existsSync(path.join(pkg, f)), f).to.equal(false);
+      }
+      expect(readFileSync(path.join(pkg, 'payload', 'entrypoint.py'), 'utf8')).to.include('AgentforceScorerV1Request');
+    });
+
+    it('scan updates config.json', async () => {
+      await runOk(
+        ['data-code-extension', 'function', 'scan', '--entrypoint', path.join(pkg, 'payload', 'entrypoint.py')],
+        cwd
+      );
+      expectMatches('agentforce_scorer/config.json', readJson(path.join(pkg, 'payload', 'config.json')));
+      expectMatches('agentforce_scorer/requirements.json', readLines(path.join(pkg, 'requirements.txt')));
+    });
+
+    it('run scores the sample session', async () => {
+      const result = await runOk(
+        [
+          'data-code-extension',
+          'function',
+          'run',
+          '--entrypoint',
+          path.join(pkg, 'payload', 'entrypoint.py'),
+          '--test-with',
+          path.join(pkg, 'payload', 'tests', 'test.json'),
+        ],
+        cwd
+      );
+      const { outputs } = parseRunResult(result.stdout) as {
+        outputs: Array<{ label: string; value: string; isPassed: boolean }>;
+      };
+      expect(outputs, 'scorer returned no outputs').to.be.an('array').that.is.not.empty;
+      expect(outputs[0]).to.deep.include({ label: 'message_count', value: '4', isPassed: true });
+    });
+
+    it('zip packages the payload', async () => {
+      await runOk(['data-code-extension', 'function', 'zip', '--package-dir', path.join(pkg, 'payload')], cwd);
+      expectMatches('agentforce_scorer/zip-entries.json', await zipEntries(path.join(cwd, 'deployment.zip')));
+    });
+
+    it('deploy sends invokeOptions on v67.0', async () => {
+      const start = mock.requests.length;
+      await runOk(
+        [
+          'data-code-extension',
+          'function',
+          'deploy',
+          '--name',
+          'smoke_scorer',
+          '--package-version',
+          '1.0.0',
+          '--description',
+          'Smoke test scorer',
+          '--package-dir',
+          path.join(pkg, 'payload'),
+          '--target-org',
+          USERNAME,
+        ],
+        cwd
+      );
+      expectMatches('agentforce_scorer/requests.json', requestsSince(start));
     });
   });
 });

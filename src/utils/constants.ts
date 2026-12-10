@@ -24,3 +24,25 @@
 export const SCRIPT_USE_IN_FEATURE_BATCH = 'BatchTransform';
 export const SCRIPT_USE_IN_FEATURE_STREAMING = 'StreamingTransform';
 export const SCRIPT_USE_IN_FEATURE_OPTIONS: string[] = [SCRIPT_USE_IN_FEATURE_BATCH, SCRIPT_USE_IN_FEATURE_STREAMING];
+
+/**
+ * Function `--use-in-feature` values.
+ *
+ * Mirrors `FEATURE_TEMPLATE_MAPPING` / `FUNCTION_USE_IN_FEATURE_DEFAULT` in the SDK's
+ * `datacustomcode/constants.py`. `SearchIndexChunking` (the default) splits documents into
+ * chunks for a search index; `AgentforceScorer` scores a single Agentforce session.
+ */
+export const FUNCTION_USE_IN_FEATURE_CHUNKING = 'SearchIndexChunking';
+export const FUNCTION_USE_IN_FEATURE_AGENTFORCE_SCORER = 'AgentforceScorer';
+export const FUNCTION_USE_IN_FEATURE_DEFAULT = FUNCTION_USE_IN_FEATURE_CHUNKING;
+export const FUNCTION_USE_IN_FEATURE_OPTIONS: string[] = [
+  FUNCTION_USE_IN_FEATURE_CHUNKING,
+  FUNCTION_USE_IN_FEATURE_AGENTFORCE_SCORER,
+];
+
+/**
+ * Function features deployed through `invokeOptions` (v67.0) instead of the legacy
+ * `functionInvokeOptions` field, which only accepts `UnstructuredChunking`.
+ * Mirrors `FUNCTION_INVOKE_OPTIONS_FEATURES` in the SDK's `datacustomcode/constants.py`.
+ */
+export const FUNCTION_INVOKE_OPTIONS_FEATURES: string[] = [FUNCTION_USE_IN_FEATURE_AGENTFORCE_SCORER];

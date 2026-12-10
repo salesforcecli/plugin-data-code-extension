@@ -19,6 +19,8 @@ import { debuglog } from 'node:util';
 import { Messages, SfError } from '@salesforce/core';
 import { isMap, parseDocument } from 'yaml';
 import {
+  FUNCTION_USE_IN_FEATURE_CHUNKING,
+  FUNCTION_USE_IN_FEATURE_DEFAULT,
   SCRIPT_USE_IN_FEATURE_BATCH,
   SCRIPT_USE_IN_FEATURE_OPTIONS,
   SCRIPT_USE_IN_FEATURE_STREAMING,
@@ -56,8 +58,12 @@ const STREAMING_EXAMPLE_ENTRYPOINT = path.join('examples', 'streaming_deltas', E
 const STREAMING_MIN_SDK_MAJOR = 7;
 const SDK_RUN_CONFIG_FILE = 'config.yaml';
 
+// Mirror of `FEATURE_TEMPLATE_MAPPING` in `datacustomcode/constants.py`. Every folder
+// listed here is skipped when copying the shared function template, so it must list every
+// feature folder the SDK ships, or other features' files leak into the package.
 const FEATURE_TEMPLATE_MAPPING: Readonly<Record<string, string>> = {
   SearchIndexChunking: 'chunking',
+  AgentforceScorer: 'agentforce_scorer',
 };
 
 const FEATURE_TEMPLATE_DIRS = new Set<string>(Object.values(FEATURE_TEMPLATE_MAPPING));
@@ -101,7 +107,9 @@ export async function executeNativeInit(opts: NativeInitOptions): Promise<Native
       await fs.writeFile(runConfigPath, streamingRunConfig, 'utf8');
     }
   } else {
-    await copyFunctionTemplate(path.join(templatesDir, 'function'), packageDir, useInFeature);
+    // Validate before copying anything, so a bad value leaves no half-initialized package.
+    const functionFeature = resolveFunctionFeature(useInFeature);
+    await copyFunctionTemplate(path.join(templatesDir, 'function'), packageDir, functionFeature, pythonPackageVersion);
   }
   filesCreated.push(packageDir);
 
@@ -127,6 +135,21 @@ function resolveScriptFeature(useInFeature: string | undefined): string {
   if (!SCRIPT_USE_IN_FEATURE_OPTIONS.includes(feature)) {
     throw new SfError(
       messages.getMessage('error.initInvalidScriptFeature', [feature, SCRIPT_USE_IN_FEATURE_OPTIONS.join(', ')]),
+      'InvalidUseInFeature'
+    );
+  }
+  return feature;
+}
+
+/** Mirror of `datacustomcode/cli.py:init` for functions: defaults to SearchIndexChunking, rejects unknown values. */
+function resolveFunctionFeature(useInFeature: string | undefined): string {
+  const feature = useInFeature ?? FUNCTION_USE_IN_FEATURE_DEFAULT;
+  if (!Object.hasOwn(FEATURE_TEMPLATE_MAPPING, feature)) {
+    throw new SfError(
+      messages.getMessage('error.initInvalidFunctionFeature', [
+        feature,
+        Object.keys(FEATURE_TEMPLATE_MAPPING).join(', '),
+      ]),
       'InvalidUseInFeature'
     );
   }
@@ -213,9 +236,21 @@ async function copyScriptTemplate(sourceDir: string, targetDir: string): Promise
 async function copyFunctionTemplate(
   sourceDir: string,
   targetDir: string,
-  useInFeature: string | undefined
+  useInFeature: string,
+  sdkVersion: string
 ): Promise<void> {
   await ensureTemplateExists(sourceDir);
+  const featureDir = path.join(sourceDir, FEATURE_TEMPLATE_MAPPING[useInFeature]);
+  const hasFeatureDir = await pathExists(featureDir);
+  // An SDK without the feature's folder predates the feature; fail rather than scaffold
+  // the wrong package. Chunking keeps the lenient fallback to the shared template.
+  if (!hasFeatureDir && useInFeature !== FUNCTION_USE_IN_FEATURE_CHUNKING) {
+    throw new SfError(
+      messages.getMessage('error.initFeatureTemplateNotFound', [sdkVersion, useInFeature, featureDir]),
+      'InitFeatureTemplateNotFound',
+      messages.getMessages('actions.initFeatureTemplateNotFound')
+    );
+  }
   await fs.mkdir(targetDir, { recursive: true });
 
   // First pass: copy everything except feature-specific subdirs
@@ -228,17 +263,14 @@ async function copyFunctionTemplate(
     }));
   await copyTemplateEntries(baseEntries, 'copy');
 
-  // Second pass: overlay feature-specific files (if mapped)
-  if (useInFeature && FEATURE_TEMPLATE_MAPPING[useInFeature]) {
-    const featureDir = path.join(sourceDir, FEATURE_TEMPLATE_MAPPING[useInFeature]);
-    if (await pathExists(featureDir)) {
-      const featureEntries = (await fs.readdir(featureDir, { withFileTypes: true })).map((entry) => ({
-        name: entry.name,
-        src: path.join(featureDir, entry.name),
-        dst: path.join(targetDir, entry.name),
-      }));
-      await copyTemplateEntries(featureEntries, 'feature copy');
-    }
+  // Second pass: overlay the feature-specific files
+  if (hasFeatureDir) {
+    const featureEntries = (await fs.readdir(featureDir, { withFileTypes: true })).map((entry) => ({
+      name: entry.name,
+      src: path.join(featureDir, entry.name),
+      dst: path.join(targetDir, entry.name),
+    }));
+    await copyTemplateEntries(featureEntries, 'feature copy');
   }
 }
 

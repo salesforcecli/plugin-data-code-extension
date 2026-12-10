@@ -25,6 +25,19 @@ The installed salesforce-data-customcode package (version %s) doesn't include th
 
 Invalid use-in-feature '%s' for a script package. Valid values: %s.
 
+# error.initInvalidFunctionFeature
+
+Invalid use-in-feature '%s' for a function package. Valid values: %s.
+
+# error.initFeatureTemplateNotFound
+
+The installed salesforce-data-customcode package (version %s) doesn't include the %s function template at '%s'.
+
+# actions.initFeatureTemplateNotFound
+
+- Upgrade with 'pip install --upgrade salesforce-data-customcode'
+- Run 'pip show salesforce-data-customcode' to confirm the installed version
+
 # error.scanEntrypointMissing
 
 Entrypoint file not found at '%s'.

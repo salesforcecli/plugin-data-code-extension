@@ -19,7 +19,11 @@ import path from 'node:path';
 import { debuglog } from 'node:util';
 import { Messages, SfError, type Connection } from '@salesforce/core';
 import { decodeHTML } from 'entities';
-import { SCRIPT_USE_IN_FEATURE_BATCH, SCRIPT_USE_IN_FEATURE_STREAMING } from './constants.js';
+import {
+  FUNCTION_INVOKE_OPTIONS_FEATURES,
+  SCRIPT_USE_IN_FEATURE_BATCH,
+  SCRIPT_USE_IN_FEATURE_STREAMING,
+} from './constants.js';
 import { fileIsStreaming, findBaseDirectory, getPackageType, type CodeType } from './nativeScan.js';
 import { zipWithSfError, ZIP_FILE_NAME, type ZipResult } from './zipBuilder.js';
 
@@ -31,7 +35,7 @@ const messages = Messages.loadMessages('@salesforce/plugin-data-code-extension',
 // Mirror of the Data Cloud REST paths in `datacustomcode/deploy.py`.
 const DATA_CUSTOM_CODE_PATH = 'services/data/v63.0/ssot/data-custom-code';
 // `invokeOptions` only binds at v67.0, so deployment creation routes there when
-// it is set (streaming scripts). Everything else, including status polling, stays on v63.0.
+// it is set (streaming scripts, AgentforceScorer functions). Everything else, including status polling, stays on v63.0.
 const DATA_CUSTOM_CODE_INVOKE_OPTIONS_PATH = 'services/data/v67.0/ssot/data-custom-code';
 const DATA_TRANSFORMS_PATH = 'services/data/v63.0/ssot/data-transforms';
 // Python waits up to 3000 *seconds* (`WAIT_FOR_DEPLOYMENT_TIMEOUT`), polling once a second.
@@ -49,14 +53,20 @@ export const COMPUTE_TYPES = ['Standard_L', 'Standard_XL', 'Standard_2XL', 'Stan
 export const DEFAULT_COMPUTE_TYPE = 'Standard_2XL';
 
 // Mirror of the two lookup tables in `datacustomcode/constants.py` that the
-// function-deploy path relies on.
+// function-deploy path relies on. The Connect API mapping is only for features sent
+// through the legacy `functionInvokeOptions` field; see FUNCTION_INVOKE_OPTIONS_FEATURES.
 const USE_IN_FEATURE_MAPPING_FOR_CONNECT_API: Record<string, string> = {
   SearchIndexChunking: 'UnstructuredChunking',
 };
-const REQUEST_TYPE_TO_FEATURE: Record<string, string> = {
-  SearchIndexChunkingV1Request: 'SearchIndexChunking',
-  SearchIndexChunkingV1Response: 'SearchIndexChunking',
-};
+// (request type name, response type name) pair to feature name.
+const REQUEST_TYPE_TO_FEATURE: ReadonlyArray<{ request: string; response: string; feature: string }> = [
+  {
+    request: 'SearchIndexChunkingV1Request',
+    response: 'SearchIndexChunkingV1Response',
+    feature: 'SearchIndexChunking',
+  },
+  { request: 'AgentforceScorerV1Request', response: 'AgentforceScorerV1Response', feature: 'AgentforceScorer' },
+];
 
 // Deployment statuses that mean the deployment will never reach "Deployed".
 // Python only breaks on "Deployed" and otherwise relies on the 3000s timeout;
@@ -281,28 +291,66 @@ export function inspectFunctionTypesStatic(source: string): {
   return { requestTypeName, responseTypeName };
 }
 
-/**
- * Mirror of `infer_use_in_feature`: both the request and response type must map
- * to the same feature. Returns undefined when they don't (or can't be read).
- */
-export async function inferUseInFeature(entrypointPath: string): Promise<string | undefined> {
-  let source: string;
+type FunctionTypeNames = ReturnType<typeof inspectFunctionTypesStatic>;
+
+async function readFunctionTypes(entrypointPath: string): Promise<FunctionTypeNames> {
   try {
-    source = await fs.readFile(entrypointPath, 'utf8');
+    return inspectFunctionTypesStatic(await fs.readFile(entrypointPath, 'utf8'));
   } catch (err) {
     debug('could not read entrypoint for feature inference at %s: %o', entrypointPath, err);
-    return undefined;
+    return {};
   }
+}
 
-  const { requestTypeName, responseTypeName } = inspectFunctionTypesStatic(source);
-  if (!requestTypeName || !responseTypeName) return undefined;
+function featureForTypes({ requestTypeName, responseTypeName }: FunctionTypeNames): string | undefined {
+  return REQUEST_TYPE_TO_FEATURE.find(
+    ({ request, response }) => request === requestTypeName && response === responseTypeName
+  )?.feature;
+}
 
-  const requestFeature = REQUEST_TYPE_TO_FEATURE[requestTypeName];
-  const responseFeature = REQUEST_TYPE_TO_FEATURE[responseTypeName];
-  if (requestFeature && responseFeature && requestFeature === responseFeature) {
-    return requestFeature;
+/**
+ * Mirror of `infer_use_in_feature`: the (request, response) type pair must be a
+ * supported pair. Returns undefined when it isn't (or can't be read).
+ */
+export async function inferUseInFeature(entrypointPath: string): Promise<string | undefined> {
+  return featureForTypes(await readFunctionTypes(entrypointPath));
+}
+
+/**
+ * Mirror of `describe_supported_signatures`: the supported type pairs for the
+ * signature-mismatch error. When the detected request or response type belongs to
+ * exactly one feature, only that feature's pair is listed; otherwise all are.
+ */
+export function describeSupportedSignatures({ requestTypeName, responseTypeName }: FunctionTypeNames): string {
+  const sharingAType = REQUEST_TYPE_TO_FEATURE.filter(
+    ({ request, response }) => request === requestTypeName || response === responseTypeName
+  );
+  const toShow = sharingAType.length === 1 ? sharingAType : REQUEST_TYPE_TO_FEATURE;
+  return toShow
+    .map(({ request, response, feature }) => `${request}/${response} for use_in_feature: ${feature}`)
+    .join(' or ');
+}
+
+/**
+ * Infer the function's feature from its entrypoint signature and set the matching
+ * invoke option on `metadata`. Returns the feature; throws on an unsupported signature.
+ */
+async function applyFunctionFeature(metadata: CodeExtensionMetadata, entrypointPath: string): Promise<string> {
+  const types = await readFunctionTypes(entrypointPath);
+  const feature = featureForTypes(types);
+  if (!feature) {
+    throw new SfError(
+      messages.getMessage('error.functionSignatureMismatch', [describeSupportedSignatures(types)]),
+      'FunctionSignatureMismatch'
+    );
   }
-  return undefined;
+  if (FUNCTION_INVOKE_OPTIONS_FEATURES.includes(feature)) {
+    // Newer function features only bind through invokeOptions (v67.0).
+    metadata.invokeOptions = [feature];
+  } else {
+    metadata.functionInvokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
+  }
+  return feature;
 }
 
 function permissionEntries(perm: Permission): string[] {
@@ -837,16 +885,10 @@ export class NativeDeployer {
       log
     );
 
-    let functionFeature: string | undefined;
-    if (packageType === 'function') {
-      const entrypointPath = path.join(opts.packageDir, ENTRYPOINT_FILE);
-      const feature = await inferUseInFeature(entrypointPath);
-      if (!feature) {
-        throw new SfError(messages.getMessage('error.functionSignatureMismatch'), 'FunctionSignatureMismatch');
-      }
-      functionFeature = feature;
-      metadata.functionInvokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
-    }
+    const functionFeature =
+      packageType === 'function'
+        ? await applyFunctionFeature(metadata, path.join(opts.packageDir, ENTRYPOINT_FILE))
+        : undefined;
 
     // Validate config.json up front so a bad package fails before any API call.
     const config = await getConfig(opts.packageDir, packageType);

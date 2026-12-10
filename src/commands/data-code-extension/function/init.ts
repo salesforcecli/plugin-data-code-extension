@@ -16,6 +16,7 @@
 import { Flags } from '@salesforce/sf-plugins-core';
 import { Messages } from '@salesforce/core';
 import { InitBase, type BaseInitFlags } from '../../../base/initBase.js';
+import { FUNCTION_USE_IN_FEATURE_DEFAULT, FUNCTION_USE_IN_FEATURE_OPTIONS } from '../../../utils/constants.js';
 
 Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
 const messages = Messages.loadMessages('@salesforce/plugin-data-code-extension', 'init');
@@ -44,8 +45,8 @@ export default class Init extends InitBase<FunctionInitFlags> {
       char: 'u',
       summary: messages.getMessage('flags.useInFeature.summary'),
       description: messages.getMessage('flags.useInFeature.description'),
-      options: ['SearchIndexChunking'],
-      default: 'SearchIndexChunking',
+      options: FUNCTION_USE_IN_FEATURE_OPTIONS,
+      default: FUNCTION_USE_IN_FEATURE_DEFAULT,
       required: false,
     }),
   };

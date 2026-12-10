@@ -23,6 +23,7 @@ import {
   buildMetadata,
   inspectFunctionTypesStatic,
   inferUseInFeature,
+  describeSupportedSignatures,
   buildDataTransformBody,
   getConfig,
   waitForDeployment,
@@ -43,6 +44,25 @@ const CHUNKING_ENTRYPOINT = [
   '    return SearchIndexChunkingV1Response()',
   '',
 ].join('\n');
+
+// Mirrors the SDK's agentforce_scorer template signature (split across lines).
+const SCORER_ENTRYPOINT = [
+  'from datacustomcode.function import Runtime',
+  'from datacustomcode.function.feature_types.agentforce_scorer import (',
+  '    AgentforceScorerV1Request,',
+  '    AgentforceScorerV1Response,',
+  ')',
+  '',
+  'def function(',
+  '    request: AgentforceScorerV1Request, runtime: Runtime',
+  ') -> AgentforceScorerV1Response:',
+  '    return AgentforceScorerV1Response(outputs=[])',
+  '',
+].join('\n');
+
+const CHUNKING_SIGNATURE =
+  'SearchIndexChunkingV1Request/SearchIndexChunkingV1Response for use_in_feature: SearchIndexChunking';
+const SCORER_SIGNATURE = 'AgentforceScorerV1Request/AgentforceScorerV1Response for use_in_feature: AgentforceScorer';
 
 const SCRIPT_DLO_CONFIG = {
   entryPoint: 'entrypoint.py',
@@ -175,6 +195,40 @@ describe('nativeDeploy.inspectFunctionTypesStatic', () => {
   it('returns empty when there is no function definition', () => {
     expect(inspectFunctionTypesStatic('x = 1\n')).to.deep.equal({});
   });
+
+  it('extracts request and response type names from the AgentforceScorer template signature', () => {
+    expect(inspectFunctionTypesStatic(SCORER_ENTRYPOINT)).to.deep.equal({
+      requestTypeName: 'AgentforceScorerV1Request',
+      responseTypeName: 'AgentforceScorerV1Response',
+    });
+  });
+});
+
+describe('nativeDeploy.describeSupportedSignatures', () => {
+  it('lists every supported pair when no detected type is known', () => {
+    expect(describeSupportedSignatures({ requestTypeName: 'Foo', responseTypeName: 'Bar' })).to.equal(
+      `${CHUNKING_SIGNATURE} or ${SCORER_SIGNATURE}`
+    );
+    expect(describeSupportedSignatures({})).to.equal(`${CHUNKING_SIGNATURE} or ${SCORER_SIGNATURE}`);
+  });
+
+  it('lists only the feature whose request or response type was detected', () => {
+    expect(
+      describeSupportedSignatures({ requestTypeName: 'AgentforceScorerV1Request', responseTypeName: 'dict' })
+    ).to.equal(SCORER_SIGNATURE);
+    expect(
+      describeSupportedSignatures({ requestTypeName: 'Foo', responseTypeName: 'SearchIndexChunkingV1Response' })
+    ).to.equal(CHUNKING_SIGNATURE);
+  });
+
+  it('lists every pair when the detected types point at different features', () => {
+    expect(
+      describeSupportedSignatures({
+        requestTypeName: 'SearchIndexChunkingV1Request',
+        responseTypeName: 'AgentforceScorerV1Response',
+      })
+    ).to.equal(`${CHUNKING_SIGNATURE} or ${SCORER_SIGNATURE}`);
+  });
 });
 
 describe('nativeDeploy.inferUseInFeature', () => {
@@ -183,6 +237,25 @@ describe('nativeDeploy.inferUseInFeature', () => {
     const entrypoint = path.join(dir, 'entrypoint.py');
     await fs.writeFile(entrypoint, CHUNKING_ENTRYPOINT);
     expect(await inferUseInFeature(entrypoint)).to.equal('SearchIndexChunking');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('returns AgentforceScorer for a scorer signature', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'infer-'));
+    const entrypoint = path.join(dir, 'entrypoint.py');
+    await fs.writeFile(entrypoint, SCORER_ENTRYPOINT);
+    expect(await inferUseInFeature(entrypoint)).to.equal('AgentforceScorer');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('returns undefined when the request and response belong to different features', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'infer-'));
+    const entrypoint = path.join(dir, 'entrypoint.py');
+    await fs.writeFile(
+      entrypoint,
+      'def function(request: SearchIndexChunkingV1Request, rt) -> AgentforceScorerV1Response:\n    pass\n'
+    );
+    expect(await inferUseInFeature(entrypoint)).to.equal(undefined);
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -887,6 +960,54 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
     }
   });
 
+  for (const [label, entrypoint, expectedPath, expectedBody] of [
+    [
+      'SearchIndexChunking',
+      CHUNKING_ENTRYPOINT,
+      '/services/data/v63.0/ssot/data-custom-code',
+      { functionInvokeOptions: ['UnstructuredChunking'], invokeOptions: undefined },
+    ],
+    [
+      'AgentforceScorer',
+      SCORER_ENTRYPOINT,
+      '/services/data/v67.0/ssot/data-custom-code',
+      { functionInvokeOptions: undefined, invokeOptions: ['AgentforceScorer'] },
+    ],
+  ] as const) {
+    it(`creates a ${label} function deployment on ${expectedPath}`, async () => {
+      const { dir, packageDir } = await makePackage({
+        packageType: 'function',
+        config: { entryPoint: 'entrypoint.py' },
+        entrypoint,
+      });
+      const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
+      // Record the real default createDeployment request, then stop the deploy with a 409.
+      const connection = {
+        request: (req: { url: string; body: string }) => {
+          requests.push({ url: req.url, body: JSON.parse(req.body) as Record<string, unknown> });
+          return Promise.reject(Object.assign(new Error('conflict'), { statusCode: 409 }));
+        },
+      } as unknown as Connection;
+
+      await expectReject(
+        NativeDeployer.deploy({
+          name: 'my_fn',
+          version: '1',
+          description: 'd',
+          packageDir,
+          cpuSize: 'Standard_L',
+          connection,
+        })
+      );
+      expect(requests).to.have.length(1);
+      expect(requests[0].url).to.equal(expectedPath);
+      expect(requests[0].body.codeType).to.equal('function');
+      expect(requests[0].body.functionInvokeOptions).to.deep.equal(expectedBody.functionInvokeOptions);
+      expect(requests[0].body.invokeOptions).to.deep.equal(expectedBody.invokeOptions);
+      await fs.rm(dir, { recursive: true, force: true });
+    });
+  }
+
   for (const [label, config, expectedPath, expectedInvokeOptions] of [
     ['batch', SCRIPT_DLO_CONFIG, '/services/data/v63.0/ssot/data-custom-code', undefined],
     ['streaming', SCRIPT_STREAMING_CONFIG, '/services/data/v67.0/ssot/data-custom-code', ['StreamingTransform']],
@@ -966,6 +1087,15 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
       expect(logs).to.include('Deployment type: SearchIndexChunking (inferred from the entrypoint signature)');
     });
 
+    it('logs an AgentforceScorer function deployment type', async () => {
+      const logs = await deployLogs({
+        packageType: 'function',
+        config: { entryPoint: 'entrypoint.py' },
+        entrypoint: SCORER_ENTRYPOINT,
+      });
+      expect(logs).to.include('Deployment type: AgentforceScorer (inferred from the entrypoint signature)');
+    });
+
     it('logs the deployment type before creating the deployment', async () => {
       const logs = await deployLogs({ packageType: 'script', config: SCRIPT_DLO_CONFIG });
       const typeIdx = logs.findIndex((m) => m.startsWith('Deployment type:'));
@@ -1028,6 +1158,34 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
 
     expect(result.codeType).to.equal('function');
     expect(createdMetadata[0].functionInvokeOptions).to.deep.equal(['UnstructuredChunking']);
+    expect(createdMetadata[0].invokeOptions).to.equal(undefined);
+    expect(order).to.not.include('createDataTransform');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('deploys an AgentforceScorer function through invokeOptions and skips the data transform', async () => {
+    const { dir, packageDir } = await makePackage({
+      packageType: 'function',
+      config: { entryPoint: 'entrypoint.py' },
+      entrypoint: SCORER_ENTRYPOINT,
+    });
+    const { deps, order, createdMetadata } = recordingDeps();
+
+    const result = await NativeDeployer.deploy(
+      {
+        name: 'my_scorer',
+        version: '1.0.0',
+        description: 'd',
+        packageDir,
+        cpuSize: 'Standard_L',
+        connection: dummyConnection,
+      },
+      deps
+    );
+
+    expect(result.codeType).to.equal('function');
+    expect(createdMetadata[0].invokeOptions).to.deep.equal(['AgentforceScorer']);
+    expect(createdMetadata[0].functionInvokeOptions).to.equal(undefined);
     expect(order).to.not.include('createDataTransform');
     await fs.rm(dir, { recursive: true, force: true });
   });
@@ -1052,7 +1210,36 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
         deps
       )
     );
-    expect(err.message).to.match(/does not match a supported type/);
+    expect(err.name).to.equal('FunctionSignatureMismatch');
+    expect(err.message).to.equal(
+      `Function signature does not match a supported type. Use ${CHUNKING_SIGNATURE} or ${SCORER_SIGNATURE} in the function signature.`
+    );
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('names only the scorer pair when a scorer signature has the wrong response type', async () => {
+    const { dir, packageDir } = await makePackage({
+      packageType: 'function',
+      config: { entryPoint: 'entrypoint.py' },
+      entrypoint: 'def function(request: AgentforceScorerV1Request, rt) -> dict:\n    pass\n',
+    });
+    const { deps } = recordingDeps();
+    const err = await expectReject(
+      NativeDeployer.deploy(
+        {
+          name: 'my_scorer',
+          version: '1',
+          description: 'd',
+          packageDir,
+          cpuSize: 'Standard_L',
+          connection: dummyConnection,
+        },
+        deps
+      )
+    );
+    expect(err.message).to.equal(
+      `Function signature does not match a supported type. Use ${SCORER_SIGNATURE} in the function signature.`
+    );
     await fs.rm(dir, { recursive: true, force: true });
   });
 
