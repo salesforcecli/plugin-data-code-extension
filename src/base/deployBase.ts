@@ -40,6 +40,22 @@ export type DeployResult = SharedResultProps & {
   endpointUrl?: string;
 };
 
+/**
+ * Flag `parse` that rejects an empty value or one longer than `max` characters,
+ * shared by the deploy and update flags.
+ */
+export function boundedFlag(flagName: string, max: number): (input: string) => Promise<string> {
+  return (input: string): Promise<string> => {
+    if (input.length === 0) throw new SfError(messages.getMessage('error.flagEmpty', [flagName]), 'InvalidFlagValue');
+    if (input.length > max)
+      throw new SfError(
+        messages.getMessage('error.flagTooLong', [flagName, String(max), input.length.toString()]),
+        'InvalidFlagValue'
+      );
+    return Promise.resolve(input);
+  };
+}
+
 export abstract class DeployBase<TFlags extends BaseDeployFlags = BaseDeployFlags> extends SfCommand<DeployResult> {
   public static enableJsonFlag = false;
 
@@ -49,46 +65,20 @@ export abstract class DeployBase<TFlags extends BaseDeployFlags = BaseDeployFlag
       summary: messages.getMessage('flags.name.summary'),
       description: messages.getMessage('flags.name.description'),
       required: true,
-      parse: (input) => {
-        if (input.length === 0) throw new SfError(messages.getMessage('error.flagEmpty', ['name']), 'InvalidFlagValue');
-        if (input.length > 64)
-          throw new SfError(
-            messages.getMessage('error.flagTooLong', ['name', '64', input.length.toString()]),
-            'InvalidFlagValue'
-          );
-        return Promise.resolve(input);
-      },
+      parse: boundedFlag('name', 64),
     }),
     'package-version': Flags.string({
       summary: messages.getMessage('flags.packageVersion.summary'),
       description: messages.getMessage('flags.packageVersion.description'),
       required: false,
-      parse: (input) => {
-        if (input.length === 0)
-          throw new SfError(messages.getMessage('error.flagEmpty', ['package-version']), 'InvalidFlagValue');
-        if (input.length > 64)
-          throw new SfError(
-            messages.getMessage('error.flagTooLong', ['package-version', '64', input.length.toString()]),
-            'InvalidFlagValue'
-          );
-        return Promise.resolve(input);
-      },
+      parse: boundedFlag('package-version', 64),
     }),
     description: Flags.string({
       char: 'd',
       summary: messages.getMessage('flags.description.summary'),
       description: messages.getMessage('flags.description.description'),
       required: true,
-      parse: (input) => {
-        if (input.length === 0)
-          throw new SfError(messages.getMessage('error.flagEmpty', ['description']), 'InvalidFlagValue');
-        if (input.length > 255)
-          throw new SfError(
-            messages.getMessage('error.flagTooLong', ['description', '255', input.length.toString()]),
-            'InvalidFlagValue'
-          );
-        return Promise.resolve(input);
-      },
+      parse: boundedFlag('description', 255),
     }),
     network: Flags.string({
       summary: messages.getMessage('flags.network.summary'),

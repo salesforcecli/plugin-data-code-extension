@@ -309,6 +309,31 @@ describe('e2e smoke', function () {
       );
       expectMatches('script/requests.json', requestsSince(start));
     });
+
+    it('update uploads a new version after confirming the impacted data transform', async () => {
+      const start = mock.requests.length;
+      const { stdout } = await runOk(
+        [
+          'data-code-extension',
+          'script',
+          'update',
+          '--name',
+          'smoke_script',
+          '--description',
+          'Smoke test script v2',
+          '--package-dir',
+          path.join(pkg, 'payload'),
+          '--target-org',
+          USERNAME,
+          '--no-prompt',
+        ],
+        cwd
+      );
+      // The data transform deploy created is listed as an impacted deployment.
+      expect(stdout).to.include('DataTransform');
+      expect(stdout).to.include("Package 'smoke_script' updated to version '2'.");
+      expectMatches('script/update-requests.json', requestsSince(start));
+    });
   });
 
   describe('streaming script', () => {

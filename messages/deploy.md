@@ -10,31 +10,31 @@ Deploys an initialized and packaged Data Cloud code extension to a Salesforce or
 
 - Deploy a %s package to the org with alias "myorg":
 
-  <%= config.bin %> data-code-extension %s deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg
+  <%= config.bin %> data-code-extension %s deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg
 
 - Deploy with a specific compute size:
 
-  <%= config.bin %> data-code-extension %s deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
+  <%= config.bin %> data-code-extension %s deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
 
 # examples.script
 
 - Deploy a script package to the org with alias "myorg":
 
-  <%= config.bin %> data-code-extension script deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg
+  <%= config.bin %> data-code-extension script deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg
 
 - Deploy with a specific compute size:
 
-  <%= config.bin %> data-code-extension script deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
+  <%= config.bin %> data-code-extension script deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
 
 # examples.function
 
 - Deploy a function package to the org with alias "myorg":
 
-  <%= config.bin %> data-code-extension function deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg
+  <%= config.bin %> data-code-extension function deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg
 
 - Deploy with a specific compute size:
 
-  <%= config.bin %> data-code-extension function deploy --name my-package --package-version 1.0.0 --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
+  <%= config.bin %> data-code-extension function deploy --name my-package --description "My package" --package-dir ./payload --target-org myorg --cpu-size Standard_4XL
 
 # info.checkingPython
 
@@ -102,7 +102,7 @@ Version of the package to deploy.
 
 # flags.packageVersion.description
 
-Reserved for future use.
+Optional. Data Cloud assigns a version to each deployment, and the command reports it when the deployment finishes.
 
 # flags.description.summary
 
@@ -273,6 +273,39 @@ DMO transforms require 'dataObjects' in config.json describing the schema of eac
 # error.deploymentExists
 
 Deployment %s exists. Please use a different name.
+
+# actions.deploymentExists
+
+- To upload a new version of the existing code extension, run 'data-code-extension %s update' with the same --name.
+
+# error.codeExtensionNotFound
+
+Code extension '%s' doesn't exist in the target org.
+
+# actions.codeExtensionNotFound
+
+- Check the --name value and the target org.
+- To create the code extension, run deploy instead of update.
+
+# info.checkingFeatureUsages
+
+Checking which deployments use code extension '%s'...
+
+# info.updatingDeployment
+
+Updating code extension '%s' with a new version...
+
+# error.searchIndexBlocksUpdate
+
+Code extension '%s' can't be updated because it's used by these Search Indexes: %s.
+
+# actions.searchIndexBlocksUpdate
+
+- Remove the code extension from the Search Indexes, then run update again.
+
+# error.updateCancelled
+
+Update of code extension '%s' cancelled. Nothing was changed in the org.
 
 # error.emptyDeploymentResponse
 

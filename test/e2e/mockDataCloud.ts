@@ -40,6 +40,7 @@ export type MockDataCloud = {
 
 const API_VERSION = '63.0';
 const CUSTOM_CODE_PATH = /^\/services\/data\/v\d+\.\d+\/ssot\/data-custom-code(?:\/([^/?]+))?$/;
+const FEATURE_USAGES_PATH = /^\/services\/data\/v\d+\.\d+\/ssot\/data-custom-code\/([^/?]+)\/feature-usages$/;
 const DATA_TRANSFORMS_PATH = /^\/services\/data\/v\d+\.\d+\/ssot\/data-transforms$/;
 const UPLOAD_PATH = /^\/upload\/([^/?]+)$/;
 
@@ -105,11 +106,17 @@ function answerLibraryProbe(urlPath: string, res: ServerResponse): boolean {
  * via `NODE_EXTRA_CA_CERTS`.
  *
  * Each package name reports "Deploying" on its first status poll and
- * "Deployed" afterwards, so the plugin's polling loop is exercised.
+ * "Deployed" afterwards, so the plugin's polling loop is exercised. A PATCH
+ * (new-version upload) starts that cycle over, as Core does.
+ *
+ * A created data transform counts as a feature usage of the code extension its
+ * BYOC_SCRIPT macro names, so updates see it as an impacted deployment.
  */
 export async function startMockDataCloud(tls: { key: Buffer; cert: Buffer }): Promise<MockDataCloud> {
   const requests: RecordedRequest[] = [];
   const statusPolls = new Map<string, number>();
+  const versions = new Map<string, number>();
+  const usages = new Map<string, Array<{ id: string; name: string; label: string; featureType: string }>>();
   let baseUrl = '';
 
   const handleUpload = async (method: string, urlPath: string, raw: Buffer, res: ServerResponse): Promise<void> => {
@@ -127,23 +134,75 @@ export async function startMockDataCloud(tls: { key: Buffer; cert: Buffer }): Pr
     sendJson(res, 200, { name, deploymentStatus: polls === 1 ? 'Deploying' : 'Deployed' });
   };
 
+  const handleCreate = (method: string, urlPath: string, raw: Buffer, res: ServerResponse): void => {
+    const body = parseJson(raw) as { name?: string } | undefined;
+    const name = body?.name ?? 'package';
+    requests.push({ method, path: urlPath, body });
+    versions.set(name, 1);
+    sendJson(res, 201, { fileUploadUrl: `${baseUrl}/upload/${name}`, version: '1' });
+  };
+
+  const handleUpdate = (method: string, urlPath: string, name: string, raw: Buffer, res: ServerResponse): void => {
+    requests.push({ method, path: urlPath, body: parseJson(raw) });
+    const current = versions.get(name);
+    if (current === undefined) {
+      sendJson(res, 404, [{ errorCode: 'NOT_FOUND', message: `no code extension named ${name}` }]);
+      return;
+    }
+    versions.set(name, current + 1);
+    statusPolls.delete(name);
+    sendJson(res, 200, { fileUploadUrl: `${baseUrl}/upload/${name}`, version: String(current + 1) });
+  };
+
+  const handleFeatureUsages = (method: string, urlPath: string, name: string, res: ServerResponse): void => {
+    requests.push({ method, path: urlPath });
+    sendJson(res, 200, { featureUsages: usages.get(name) ?? [] });
+  };
+
+  const handleCreateTransform = (method: string, urlPath: string, raw: Buffer, res: ServerResponse): void => {
+    const body = parseJson(raw);
+    requests.push({ method, path: urlPath, body });
+    recordTransformUsage(body);
+    sendJson(res, 201, { id: '0dtSMOKE0000001' });
+  };
+
+  const recordTransformUsage = (body: unknown): void => {
+    const transform = body as {
+      name?: string;
+      label?: string;
+      definition?: { manifest?: { macros?: Record<string, { arguments?: Array<{ name?: string }> }> } };
+    };
+    const codeName = transform?.definition?.manifest?.macros?.['macro.byoc']?.arguments?.[0]?.name;
+    if (!codeName || !transform.name) return;
+    const list = usages.get(codeName) ?? [];
+    list.push({
+      id: '0dtSMOKE0000001',
+      name: transform.name,
+      label: transform.label ?? transform.name,
+      featureType: 'DataTransform',
+    });
+    usages.set(codeName, list);
+  };
+
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const method = req.method ?? 'GET';
     const urlPath = new URL(req.url ?? '/', baseUrl).pathname;
     const raw = await readBody(req);
     const customCode = CUSTOM_CODE_PATH.exec(urlPath);
+    const featureUsages = FEATURE_USAGES_PATH.exec(urlPath);
 
     if (method === 'PUT' && UPLOAD_PATH.test(urlPath)) {
       await handleUpload(method, urlPath, raw, res);
     } else if (method === 'POST' && customCode && !customCode[1]) {
-      const body = parseJson(raw) as { name?: string } | undefined;
-      requests.push({ method, path: urlPath, body });
-      sendJson(res, 201, { fileUploadUrl: `${baseUrl}/upload/${body?.name ?? 'package'}` });
+      handleCreate(method, urlPath, raw, res);
+    } else if (method === 'PATCH' && customCode?.[1]) {
+      handleUpdate(method, urlPath, decodeURIComponent(customCode[1]), raw, res);
+    } else if (method === 'GET' && featureUsages) {
+      handleFeatureUsages(method, urlPath, decodeURIComponent(featureUsages[1]), res);
     } else if (method === 'GET' && customCode?.[1]) {
       handleStatusPoll(method, urlPath, customCode[1], res);
     } else if (method === 'POST' && DATA_TRANSFORMS_PATH.test(urlPath)) {
-      requests.push({ method, path: urlPath, body: parseJson(raw) });
-      sendJson(res, 201, { id: '0dtSMOKE0000001' });
+      handleCreateTransform(method, urlPath, raw, res);
     } else if (!(method === 'GET' && answerLibraryProbe(urlPath, res))) {
       requests.push({ method, path: urlPath, body: parseJson(raw) });
       sendJson(res, 404, [{ errorCode: 'NOT_FOUND', message: `mock has no route for ${method} ${urlPath}` }]);

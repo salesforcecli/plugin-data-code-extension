@@ -1,0 +1,36 @@
+/*
+ * Copyright 2026, Salesforce, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+import { Messages } from '@salesforce/core';
+import { UpdateBase } from '../../../base/updateBase.js';
+
+Messages.importMessagesDirectoryFromMetaUrl(import.meta.url);
+const messages = Messages.loadMessages('@salesforce/plugin-data-code-extension', 'update');
+
+// eslint-disable-next-line sf-plugin/only-extend-SfCommand
+export default class Update extends UpdateBase {
+  public static readonly summary = messages.getMessage('summary', ['script']);
+  public static readonly description = messages.getMessage('description');
+  public static readonly examples = messages.getMessages('examples.script');
+
+  public static readonly flags = {
+    ...UpdateBase.flags,
+  };
+
+  // eslint-disable-next-line class-methods-use-this
+  protected getCodeType(): 'script' {
+    return 'script';
+  }
+}

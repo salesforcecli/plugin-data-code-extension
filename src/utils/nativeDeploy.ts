@@ -33,6 +33,9 @@ const DATA_CUSTOM_CODE_PATH = 'services/data/v63.0/ssot/data-custom-code';
 // `invokeOptions` only binds at v67.0, so deployment creation routes there when
 // it is set (streaming scripts). Everything else, including status polling, stays on v63.0.
 const DATA_CUSTOM_CODE_INVOKE_OPTIONS_PATH = 'services/data/v67.0/ssot/data-custom-code';
+// Version updates (PATCH with `displayFileName`) and the feature-usages lookup are
+// newer Connect API surface than v63.0, so both route through this path.
+const DATA_CUSTOM_CODE_VERSIONING_PATH = 'services/data/v68.0/ssot/data-custom-code';
 const DATA_TRANSFORMS_PATH = 'services/data/v63.0/ssot/data-transforms';
 // Python waits up to 3000 *seconds* (`WAIT_FOR_DEPLOYMENT_TIMEOUT`), polling once a second.
 const WAIT_FOR_DEPLOYMENT_TIMEOUT_MS = 3000 * 1000;
@@ -67,8 +70,10 @@ const TERMINAL_FAILURE_STATUSES = new Set(['failed', 'error', 'deploymentfailed'
 export type CodeExtensionMetadata = {
   name: string;
   version?: string;
-  description: string;
-  computeType: string;
+  /** Always set on create; on update, only when the user passed `--description`. */
+  description?: string;
+  /** Always set on create; on update, only when the user passed `--cpu-size`. */
+  computeType?: string;
   codeType: CodeType;
   functionInvokeOptions?: string[];
   invokeOptions?: string[];
@@ -78,6 +83,17 @@ export type CreateDeploymentResponse = {
   fileUploadUrl: string;
   version: string;
 };
+
+/** Mirror of `CustomCodeFeatureUsageRepresentation`: a deployment that uses a code extension. */
+export type FeatureUsage = {
+  id: string;
+  name: string;
+  label: string;
+  featureType: 'DataTransform' | 'SearchIndex';
+};
+
+/** Mirror of `CustomCodeFeatureUsageCollectionRepresentation`. */
+type FeatureUsageCollection = { featureUsages?: FeatureUsage[] };
 
 export type Permission = { dlo?: string[]; dmo?: string[] };
 
@@ -130,12 +146,32 @@ export type NativeDeployOptions = {
   warn?: (message: string) => void;
 };
 
+/**
+ * Options for a new-version upload of an existing code extension. Everything
+ * but the name, package, and org is optional and only sent when given.
+ */
+export type NativeUpdateOptions = Omit<NativeDeployOptions, 'version' | 'description' | 'cpuSize'> & {
+  version?: string;
+  description?: string;
+  cpuSize?: string;
+  /**
+   * Asked to approve the update when other deployments use the code extension.
+   * Resolve false to cancel; nothing is changed in the org in that case.
+   */
+  confirmUpdate: (usages: FeatureUsage[]) => Promise<boolean>;
+};
+
 export type NativeDeployResult = {
   success: boolean;
   codeType: CodeType;
   name: string;
   version: string;
   status: string;
+};
+
+export type NativeUpdateResult = NativeDeployResult & {
+  /** The deployments that use the code extension and pick up the new version. */
+  impactedDeployments: FeatureUsage[];
 };
 
 /**
@@ -145,6 +181,8 @@ export type NativeDeployResult = {
  */
 export type NativeDeployDeps = {
   createDeployment: (metadata: CodeExtensionMetadata) => Promise<CreateDeploymentResponse>;
+  updateDeployment: (metadata: CodeExtensionMetadata) => Promise<CreateDeploymentResponse>;
+  getFeatureUsages: (name: string) => Promise<FeatureUsage[]>;
   getDeploymentStatus: (name: string) => Promise<string>;
   createDataTransform: (body: unknown) => Promise<unknown>;
   uploadZip: (fileUploadUrl: string, zipPath: string) => Promise<void>;
@@ -172,7 +210,13 @@ export function sanitizeApiName(name: string): string {
  * letter.
  */
 export function buildMetadata(
-  input: { name: string; version: string | undefined; description: string; computeType: string; codeType: CodeType },
+  input: {
+    name: string;
+    version: string | undefined;
+    description: string | undefined;
+    computeType: string | undefined;
+    codeType: CodeType;
+  },
   log: (message: string) => void = (): void => {}
 ): CodeExtensionMetadata {
   const sanitized = sanitizeApiName(input.name);
@@ -642,7 +686,7 @@ async function defaultUploadZip(fileUploadUrl: string, zipPath: string): Promise
 
 async function requestJson<T>(
   connection: Connection,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'PATCH',
   urlPath: string,
   body?: unknown
 ): Promise<T> {
@@ -653,46 +697,115 @@ async function requestJson<T>(
   });
 }
 
+/**
+ * The create/update fields shared by POST and PATCH. Optional fields are only
+ * sent when set, so an update leaves anything the user didn't pass unchanged.
+ */
+function deploymentFields(metadata: CodeExtensionMetadata): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  if (metadata.description !== undefined) body.description = metadata.description;
+  if (metadata.version !== undefined) body.version = metadata.version;
+  if (metadata.computeType !== undefined) body.computeType = metadata.computeType;
+  if (metadata.functionInvokeOptions && metadata.functionInvokeOptions.length > 0) {
+    body.functionInvokeOptions = metadata.functionInvokeOptions;
+  }
+  if (hasInvokeOptions(metadata)) {
+    body.invokeOptions = metadata.invokeOptions;
+  }
+  return body;
+}
+
+function hasInvokeOptions(metadata: CodeExtensionMetadata): boolean {
+  return metadata.invokeOptions !== undefined && metadata.invokeOptions.length > 0;
+}
+
+function requireUploadUrl(response: CreateDeploymentResponse | undefined): CreateDeploymentResponse {
+  if (!response?.fileUploadUrl) {
+    throw new SfError(messages.getMessage('error.emptyDeploymentResponse'), 'EmptyResponse');
+  }
+  return response;
+}
+
+function codeExtensionNotFound(name: string): SfError {
+  return new SfError(
+    messages.getMessage('error.codeExtensionNotFound', [name]),
+    'CodeExtensionNotFound',
+    messages.getMessages('actions.codeExtensionNotFound')
+  );
+}
+
 function defaultCreateDeployment(connection: Connection): NativeDeployDeps['createDeployment'] {
   return async (metadata: CodeExtensionMetadata): Promise<CreateDeploymentResponse> => {
     const body: Record<string, unknown> = {
       label: metadata.name,
       name: metadata.name,
-      description: metadata.description,
-      computeType: metadata.computeType,
       codeType: metadata.codeType,
+      ...deploymentFields(metadata),
     };
-
-    if (metadata.version) {
-      body.version = metadata.version;
-    }
-    if (metadata.functionInvokeOptions && metadata.functionInvokeOptions.length > 0) {
-      body.functionInvokeOptions = metadata.functionInvokeOptions;
-    }
-    const hasInvokeOptions = metadata.invokeOptions !== undefined && metadata.invokeOptions.length > 0;
-    if (hasInvokeOptions) {
-      body.invokeOptions = metadata.invokeOptions;
-    }
 
     let response: CreateDeploymentResponse;
     try {
       response = await requestJson<CreateDeploymentResponse>(
         connection,
         'POST',
-        hasInvokeOptions ? DATA_CUSTOM_CODE_INVOKE_OPTIONS_PATH : DATA_CUSTOM_CODE_PATH,
+        hasInvokeOptions(metadata) ? DATA_CUSTOM_CODE_INVOKE_OPTIONS_PATH : DATA_CUSTOM_CODE_PATH,
         body
       );
     } catch (err) {
       if (isConflictError(err)) {
-        throw new SfError(messages.getMessage('error.deploymentExists', [metadata.name]), 'DeploymentExists');
+        throw new SfError(
+          messages.getMessage('error.deploymentExists', [metadata.name]),
+          'DeploymentExists',
+          messages.getMessages('actions.deploymentExists', [metadata.codeType])
+        );
       }
       throw err;
     }
 
-    if (!response?.fileUploadUrl) {
-      throw new SfError(messages.getMessage('error.emptyDeploymentResponse'), 'EmptyResponse');
+    return requireUploadUrl(response);
+  };
+}
+
+function defaultUpdateDeployment(connection: Connection): NativeDeployDeps['updateDeployment'] {
+  return async (metadata: CodeExtensionMetadata): Promise<CreateDeploymentResponse> => {
+    // `displayFileName` is what makes Core issue a fresh presigned URL for the new package.
+    const body: Record<string, unknown> = {
+      ...deploymentFields(metadata),
+      displayFileName: ZIP_FILE_NAME,
+      forceConfirmApply: true,
+    };
+
+    let response: CreateDeploymentResponse;
+    try {
+      response = await requestJson<CreateDeploymentResponse>(
+        connection,
+        'PATCH',
+        `${DATA_CUSTOM_CODE_VERSIONING_PATH}/${encodeURIComponent(metadata.name)}`,
+        body
+      );
+    } catch (err) {
+      if (extractStatusCode(err) === 404) throw codeExtensionNotFound(metadata.name);
+      throw err;
     }
-    return response;
+
+    return requireUploadUrl(response);
+  };
+}
+
+function defaultGetFeatureUsages(connection: Connection): NativeDeployDeps['getFeatureUsages'] {
+  return async (name: string): Promise<FeatureUsage[]> => {
+    let response: FeatureUsageCollection;
+    try {
+      response = await requestJson<FeatureUsageCollection>(
+        connection,
+        'GET',
+        `${DATA_CUSTOM_CODE_VERSIONING_PATH}/${encodeURIComponent(name)}/feature-usages`
+      );
+    } catch (err) {
+      if (extractStatusCode(err) === 404) throw codeExtensionNotFound(name);
+      throw err;
+    }
+    return response?.featureUsages ?? [];
   };
 }
 
@@ -715,6 +828,8 @@ function defaultCreateDataTransform(connection: Connection): NativeDeployDeps['c
 function buildDefaultDeps(connection: Connection, overrides: Partial<NativeDeployDeps>): NativeDeployDeps {
   return {
     createDeployment: overrides.createDeployment ?? defaultCreateDeployment(connection),
+    updateDeployment: overrides.updateDeployment ?? defaultUpdateDeployment(connection),
+    getFeatureUsages: overrides.getFeatureUsages ?? defaultGetFeatureUsages(connection),
     getDeploymentStatus: overrides.getDeploymentStatus ?? defaultGetDeploymentStatus(connection),
     createDataTransform: overrides.createDataTransform ?? defaultCreateDataTransform(connection),
     uploadZip: overrides.uploadZip ?? defaultUploadZip,
@@ -797,6 +912,174 @@ async function entrypointIsStreaming(entrypointPath: string): Promise<boolean> {
   }
 }
 
+type PrepareOptions = {
+  name: string;
+  version?: string;
+  description?: string;
+  cpuSize?: string;
+  packageDir: string;
+};
+
+type PreparedDeployment = {
+  metadata: CodeExtensionMetadata;
+  packageType: CodeType;
+  config: DataTransformConfig | FunctionConfig;
+};
+
+/**
+ * Everything that runs before the first API call: validate the compute size,
+ * detect the package type, build the metadata, infer function features, and
+ * validate config.json, so a bad package fails without touching the org.
+ * `cpuSize` is optional for updates; when unset it is neither validated nor sent.
+ */
+async function prepareDeployment(
+  opts: PrepareOptions,
+  log: (message: string) => void,
+  warn: (message: string) => void
+): Promise<PreparedDeployment> {
+  const computeType = opts.cpuSize;
+  if (computeType !== undefined) {
+    if (!(COMPUTE_TYPES as readonly string[]).includes(computeType)) {
+      throw new SfError(
+        messages.getMessage('error.invalidCpuSize', [computeType, COMPUTE_TYPES.join(', ')]),
+        'InvalidCpuSize'
+      );
+    }
+    log(messages.getMessage('info.cpuSize', [computeType]));
+  }
+
+  const baseDir = findBaseDirectory(opts.packageDir);
+  const packageType = await getPackageType(baseDir);
+
+  const metadata = buildMetadata(
+    {
+      name: opts.name,
+      version: opts.version,
+      description: opts.description,
+      computeType,
+      codeType: packageType,
+    },
+    log
+  );
+
+  let functionFeature: string | undefined;
+  if (packageType === 'function') {
+    const entrypointPath = path.join(opts.packageDir, ENTRYPOINT_FILE);
+    const feature = await inferUseInFeature(entrypointPath);
+    if (!feature) {
+      throw new SfError(messages.getMessage('error.functionSignatureMismatch'), 'FunctionSignatureMismatch');
+    }
+    functionFeature = feature;
+    metadata.functionInvokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
+  }
+
+  // Validate config.json up front so a bad package fails before any API call.
+  const config = await getConfig(opts.packageDir, packageType);
+
+  // Mirror of `deploy_full`: a config with `streamingSource` deploys as a streaming transform.
+  const streamingSource = packageType === 'script' ? (config as DataTransformConfig).streamingSource : undefined;
+  if (streamingSource && !metadata.invokeOptions) {
+    metadata.invokeOptions = [SCRIPT_USE_IN_FEATURE_STREAMING];
+  }
+  // Not in `deploy_full`: a delta-API entrypoint with a stale or hand-edited config (no
+  // streamingSource) would otherwise go out as BATCH and only break at runtime. Warn
+  // rather than fail, since a batch run can legitimately skip the delta branch.
+  if (packageType === 'script' && !streamingSource) {
+    const entryPoint = (config as DataTransformConfig).entryPoint || ENTRYPOINT_FILE;
+    if (await entrypointIsStreaming(path.join(opts.packageDir, entryPoint))) {
+      warn(messages.getMessage('warning.streamingEntrypointBatchConfig', [entryPoint]));
+    }
+  }
+
+  if (functionFeature) {
+    log(
+      messages.getMessage('info.deploymentType', [
+        functionFeature,
+        messages.getMessage('info.deploymentTypeReason.function'),
+      ])
+    );
+  } else if (streamingSource) {
+    log(
+      messages.getMessage('info.deploymentType', [
+        SCRIPT_USE_IN_FEATURE_STREAMING,
+        messages.getMessage('info.deploymentTypeReason.streaming', [streamingSource.type, streamingSource.name]),
+      ])
+    );
+  } else {
+    log(
+      messages.getMessage('info.deploymentType', [
+        SCRIPT_USE_IN_FEATURE_BATCH,
+        messages.getMessage('info.deploymentTypeReason.batch'),
+      ])
+    );
+  }
+
+  return { metadata, packageType, config };
+}
+
+/**
+ * The shared tail of create and update: zip the package, upload it to the
+ * presigned URL Core returned, and wait for "Deployed".
+ */
+async function uploadAndWait(
+  prepared: PreparedDeployment,
+  deployment: CreateDeploymentResponse,
+  opts: { packageDir: string; network?: string },
+  deps: NativeDeployDeps,
+  log: (message: string) => void
+): Promise<NativeDeployResult> {
+  log(messages.getMessage('info.zippingPackage'));
+  await deps.zip(opts.packageDir, opts.network ?? DEFAULT_NETWORK, log);
+
+  log(messages.getMessage('info.uploadingPackage'));
+  await deps.uploadZip(deployment.fileUploadUrl, path.resolve(ZIP_FILE_NAME));
+
+  log(messages.getMessage('info.waitingForDeployment'));
+  const status = await waitForDeployment(prepared.metadata.name, deps, createStatusReporter(log, deps.now));
+
+  return {
+    success: true,
+    codeType: prepared.packageType,
+    name: prepared.metadata.name,
+    version: deployment.version,
+    status,
+  };
+}
+
+/**
+ * Look up the deployments that use the code extension and gate the update on
+ * them, before anything is written: Search Indexes block the update outright;
+ * any other usage needs `confirm` to approve it.
+ */
+async function confirmFeatureUsages(
+  name: string,
+  deps: Pick<NativeDeployDeps, 'getFeatureUsages'>,
+  confirm: (usages: FeatureUsage[]) => Promise<boolean>,
+  log: (message: string) => void
+): Promise<FeatureUsage[]> {
+  log(messages.getMessage('info.checkingFeatureUsages', [name]));
+  const usages = await deps.getFeatureUsages(name);
+  if (usages.length === 0) return usages;
+
+  const searchIndexes = usages.filter((usage) => usage.featureType === 'SearchIndex');
+  if (searchIndexes.length > 0) {
+    throw new SfError(
+      messages.getMessage('error.searchIndexBlocksUpdate', [name, searchIndexes.map(describeUsage).join(', ')]),
+      'SearchIndexBlocksUpdate',
+      messages.getMessages('actions.searchIndexBlocksUpdate')
+    );
+  }
+
+  if (!(await confirm(usages))) {
+    throw new SfError(messages.getMessage('error.updateCancelled', [name]), 'UpdateCancelled');
+  }
+  return usages;
+}
+
+function describeUsage(usage: FeatureUsage): string {
+  return usage.label && usage.label !== usage.name ? `${usage.label} (${usage.name})` : usage.name;
+}
+
 /**
  * Native TypeScript port of `deploy_full` + the `deploy` command in
  * `datacustomcode/cli.py`. Preserves the original ordering: validate config
@@ -807,111 +1090,12 @@ async function entrypointIsStreaming(entrypointPath: string): Promise<boolean> {
  * without performing real Data Cloud REST calls or uploads.
  */
 export class NativeDeployer {
+  /** Create the code extension and deploy its first version, without the data transform. */
   public static async deployCode(
     opts: NativeDeployOptions,
     overrides: Partial<NativeDeployDeps> = {}
   ): Promise<NativeDeployResult> {
-    const log = opts.log ?? ((): void => {});
-    const warn = opts.warn ?? log;
-
-    const computeType = opts.cpuSize;
-    if (!(COMPUTE_TYPES as readonly string[]).includes(computeType)) {
-      throw new SfError(
-        messages.getMessage('error.invalidCpuSize', [opts.cpuSize, COMPUTE_TYPES.join(', ')]),
-        'InvalidCpuSize'
-      );
-    }
-
-    log(messages.getMessage('info.cpuSize', [opts.cpuSize]));
-
-    const baseDir = findBaseDirectory(opts.packageDir);
-    const packageType = await getPackageType(baseDir);
-
-    const metadata = buildMetadata(
-      {
-        name: opts.name,
-        version: opts.version,
-        description: opts.description,
-        computeType,
-        codeType: packageType,
-      },
-      log
-    );
-
-    let functionFeature: string | undefined;
-    if (packageType === 'function') {
-      const entrypointPath = path.join(opts.packageDir, ENTRYPOINT_FILE);
-      const feature = await inferUseInFeature(entrypointPath);
-      if (!feature) {
-        throw new SfError(messages.getMessage('error.functionSignatureMismatch'), 'FunctionSignatureMismatch');
-      }
-      functionFeature = feature;
-      metadata.functionInvokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
-    }
-
-    // Validate config.json up front so a bad package fails before any API call.
-    const config = await getConfig(opts.packageDir, packageType);
-
-    // Mirror of `deploy_full`: a config with `streamingSource` deploys as a streaming transform.
-    const streamingSource = packageType === 'script' ? (config as DataTransformConfig).streamingSource : undefined;
-    if (streamingSource && !metadata.invokeOptions) {
-      metadata.invokeOptions = [SCRIPT_USE_IN_FEATURE_STREAMING];
-    }
-    // Not in `deploy_full`: a delta-API entrypoint with a stale or hand-edited config (no
-    // streamingSource) would otherwise go out as BATCH and only break at runtime. Warn
-    // rather than fail, since a batch run can legitimately skip the delta branch.
-    if (packageType === 'script' && !streamingSource) {
-      const entryPoint = (config as DataTransformConfig).entryPoint || ENTRYPOINT_FILE;
-      if (await entrypointIsStreaming(path.join(opts.packageDir, entryPoint))) {
-        warn(messages.getMessage('warning.streamingEntrypointBatchConfig', [entryPoint]));
-      }
-    }
-
-    if (functionFeature) {
-      log(
-        messages.getMessage('info.deploymentType', [
-          functionFeature,
-          messages.getMessage('info.deploymentTypeReason.function'),
-        ])
-      );
-    } else if (streamingSource) {
-      log(
-        messages.getMessage('info.deploymentType', [
-          SCRIPT_USE_IN_FEATURE_STREAMING,
-          messages.getMessage('info.deploymentTypeReason.streaming', [streamingSource.type, streamingSource.name]),
-        ])
-      );
-    } else {
-      log(
-        messages.getMessage('info.deploymentType', [
-          SCRIPT_USE_IN_FEATURE_BATCH,
-          messages.getMessage('info.deploymentTypeReason.batch'),
-        ])
-      );
-    }
-
-    const deps = buildDefaultDeps(opts.connection, overrides);
-
-    log(messages.getMessage('info.creatingDeployment', [metadata.name]));
-    const deployment = await deps.createDeployment(metadata);
-
-    log(messages.getMessage('info.zippingPackage'));
-    await deps.zip(opts.packageDir, opts.network ?? DEFAULT_NETWORK, log);
-
-    log(messages.getMessage('info.uploadingPackage'));
-    await deps.uploadZip(deployment.fileUploadUrl, path.resolve(ZIP_FILE_NAME));
-
-    log(messages.getMessage('info.waitingForDeployment'));
-
-    const status = await waitForDeployment(metadata.name, deps, createStatusReporter(log, deps.now));
-
-    return {
-      success: true,
-      codeType: packageType,
-      name: metadata.name,
-      version: deployment.version,
-      status,
-    };
+    return (await this.createAndUpload(opts, overrides)).result;
   }
 
   public static async deploy(
@@ -919,18 +1103,51 @@ export class NativeDeployer {
     overrides: Partial<NativeDeployDeps> = {}
   ): Promise<NativeDeployResult> {
     const log = opts.log ?? ((): void => {});
-    const deployResponse = await this.deployCode(opts, overrides);
-    const baseDir = findBaseDirectory(opts.packageDir);
-    const packageType = await getPackageType(baseDir);
+    const { result, prepared, deps } = await this.createAndUpload(opts, overrides);
 
-    if (packageType === 'script') {
-      const config = await getConfig(opts.packageDir, packageType);
+    if (prepared.packageType === 'script') {
       log(messages.getMessage('info.creatingDataTransform'));
-      const body = buildDataTransformBody(deployResponse.name, config as DataTransformConfig);
-      const deps = buildDefaultDeps(opts.connection, overrides);
-      await deps.createDataTransform(body);
+      await deps.createDataTransform(buildDataTransformBody(result.name, prepared.config as DataTransformConfig));
     }
 
-    return deployResponse;
+    return result;
+  }
+
+  /**
+   * Upload a new version of an existing code extension. Validates the package
+   * the same way as deploy, gates on the deployments that use the extension,
+   * then PATCHes it and uploads the new package. Existing data transforms
+   * reference the extension by name, so none are created.
+   */
+  public static async update(
+    opts: NativeUpdateOptions,
+    overrides: Partial<NativeDeployDeps> = {}
+  ): Promise<NativeUpdateResult> {
+    const log = opts.log ?? ((): void => {});
+    const prepared = await prepareDeployment(opts, log, opts.warn ?? log);
+    const deps = buildDefaultDeps(opts.connection, overrides);
+
+    const impactedDeployments = await confirmFeatureUsages(prepared.metadata.name, deps, opts.confirmUpdate, log);
+
+    log(messages.getMessage('info.updatingDeployment', [prepared.metadata.name]));
+    const deployment = await deps.updateDeployment(prepared.metadata);
+
+    const result = await uploadAndWait(prepared, deployment, opts, deps, log);
+    return { ...result, impactedDeployments };
+  }
+
+  private static async createAndUpload(
+    opts: NativeDeployOptions,
+    overrides: Partial<NativeDeployDeps>
+  ): Promise<{ result: NativeDeployResult; prepared: PreparedDeployment; deps: NativeDeployDeps }> {
+    const log = opts.log ?? ((): void => {});
+    const prepared = await prepareDeployment(opts, log, opts.warn ?? log);
+    const deps = buildDefaultDeps(opts.connection, overrides);
+
+    log(messages.getMessage('info.creatingDeployment', [prepared.metadata.name]));
+    const deployment = await deps.createDeployment(prepared.metadata);
+
+    const result = await uploadAndWait(prepared, deployment, opts, deps, log);
+    return { result, prepared, deps };
   }
 }

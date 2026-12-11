@@ -1,0 +1,24 @@
+[
+  {
+    "method": "GET",
+    "path": "/services/data/v67.0/ssot/data-custom-code/smoke_script/feature-usages"
+  },
+  {
+    "method": "PATCH",
+    "path": "/services/data/v67.0/ssot/data-custom-code/smoke_script",
+    "body": {
+      "description": "Smoke test script v2",
+      "codeType": "script",
+      "displayFileName": "deployment.zip"
+    }
+  },
+  {
+    "method": "PUT",
+    "path": "/upload/smoke_script",
+    "zipEntries": ["config.json", "entrypoint.py"]
+  },
+  {
+    "method": "GET",
+    "path": "/services/data/v63.0/ssot/data-custom-code/smoke_script"
+  }
+]
