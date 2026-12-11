@@ -23,7 +23,7 @@ const messages = Messages.loadMessages('@salesforce/plugin-data-code-extension',
 
 export type BaseDeployFlags = {
   name: string;
-  'package-version': string;
+  'package-version'?: string;
   description: string;
   'package-dir': string;
   'target-org': Org;

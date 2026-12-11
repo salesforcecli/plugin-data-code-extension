@@ -200,14 +200,7 @@ describe('nativeDeploy.inferUseInFeature', () => {
 });
 
 describe('nativeDeploy.buildDataTransformBody', () => {
-  const metadata: CodeExtensionMetadata = {
-    name: 'my_script',
-    version: '1.0.0',
-    description: 'd',
-    computeType: 'Standard_2XL',
-    codeType: 'script',
-  };
-
+  const codeName = 'my_script';
   it('builds nodes/sources/macro for a DLO transform without outputDataObjects', () => {
     const config: DataTransformConfig = {
       entryPoint: 'entrypoint.py',
@@ -215,7 +208,7 @@ describe('nativeDeploy.buildDataTransformBody', () => {
       dataspace: 'my_space',
       permissions: { read: { dlo: ['Account__dll', 'Contact__dll'] }, write: { dlo: ['Result__dll'] } },
     };
-    const body = buildDataTransformBody(metadata, config);
+    const body = buildDataTransformBody(codeName, config);
 
     /* eslint-disable camelcase -- asserting the snake_case Data Cloud manifest wire shape */
     expect(body).to.deep.equal({
@@ -260,7 +253,7 @@ describe('nativeDeploy.buildDataTransformBody', () => {
         },
       ],
     };
-    const body = buildDataTransformBody(metadata, config);
+    const body = buildDataTransformBody(codeName, config);
     const definition = body.definition as Record<string, unknown>;
     expect(definition.outputDataObjects).to.deep.equal([
       {
@@ -295,7 +288,7 @@ describe('nativeDeploy.buildDataTransformBody', () => {
         },
       ],
     };
-    const body = buildDataTransformBody(metadata, config);
+    const body = buildDataTransformBody(codeName, config);
     const definition = body.definition as Record<string, unknown>;
     expect(definition.outputDataObjects).to.deep.equal([
       {
@@ -319,7 +312,7 @@ describe('nativeDeploy.buildDataTransformBody', () => {
       permissions: { read: { dlo: ['Account__dll'] }, write: { dlo: ['Result__dll'] } },
       streamingSource: { type: 'dlo', name: 'Account__dll' },
     };
-    expect(buildDataTransformBody(metadata, config).type).to.equal('STREAMING');
+    expect(buildDataTransformBody(codeName, config).type).to.equal('STREAMING');
   });
 
   it('throws when a DMO transform is missing dataObjects', () => {
@@ -329,7 +322,7 @@ describe('nativeDeploy.buildDataTransformBody', () => {
       dataspace: 'my_space',
       permissions: { read: { dmo: ['Src__dlm'] }, write: { dmo: ['Out__dlm'] } },
     };
-    expect(() => buildDataTransformBody(metadata, config)).to.throw(SfError, /dataObjects/);
+    expect(() => buildDataTransformBody(codeName, config)).to.throw(SfError, /dataObjects/);
   });
 });
 

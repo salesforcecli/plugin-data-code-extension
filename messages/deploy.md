@@ -190,11 +190,7 @@ Uploading deployment package...
 
 # info.waitingForDeployment
 
-Waiting for deployment to complete. Package extraction can take several minutes.
-
-# info.waitingForDeploymentScriptNote
-
-Stopping this command doesn't cancel the deployment, but the data transform is only created after the deployment finishes. If you stop early, the data transform is not created.
+Waiting for deployment to complete. Package extraction can take several minutes. Stopping this command doesn't cancel the deployment.
 
 # info.deploymentStillWaiting
 

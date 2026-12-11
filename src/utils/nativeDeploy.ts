@@ -66,7 +66,7 @@ const TERMINAL_FAILURE_STATUSES = new Set(['failed', 'error', 'deploymentfailed'
 
 export type CodeExtensionMetadata = {
   name: string;
-  version: string;
+  version?: string;
   description: string;
   computeType: string;
   codeType: CodeType;
@@ -115,7 +115,7 @@ export type FunctionConfig = {
 
 export type NativeDeployOptions = {
   name: string;
-  version: string;
+  version?: string;
   description: string;
   /** The `--package-dir` value (Python's `--path`, e.g. `payload`). */
   packageDir: string;
@@ -172,7 +172,7 @@ export function sanitizeApiName(name: string): string {
  * letter.
  */
 export function buildMetadata(
-  input: { name: string; version: string; description: string; computeType: string; codeType: CodeType },
+  input: { name: string; version: string | undefined; description: string; computeType: string; codeType: CodeType },
   log: (message: string) => void = (): void => {}
 ): CodeExtensionMetadata {
   const sanitized = sanitizeApiName(input.name);
@@ -338,10 +338,7 @@ function dataObjectToOutput(obj: DataObject): Record<string, unknown> {
  * call (the Python original shallow-copies a module-level template, which shares
  * nested dicts across calls — avoided here on purpose).
  */
-export function buildDataTransformBody(
-  metadata: CodeExtensionMetadata,
-  config: DataTransformConfig
-): Record<string, unknown> {
+export function buildDataTransformBody(codeName: string, config: DataTransformConfig): Record<string, unknown> {
   const nodes: Record<string, unknown> = {};
   /* eslint-disable camelcase -- Data Cloud dbt-style manifest uses snake_case wire keys */
   permissionEntries(config.permissions.write).forEach((name, idx) => {
@@ -363,7 +360,7 @@ export function buildDataTransformBody(
     sources,
     macros: {
       'macro.byoc': {
-        arguments: [{ name: metadata.name, type: 'BYOC_SCRIPT' }],
+        arguments: [{ name: codeName, type: 'BYOC_SCRIPT' }],
       },
     },
   };
@@ -384,8 +381,8 @@ export function buildDataTransformBody(
 
   return {
     definition,
-    label: metadata.name,
-    name: metadata.name,
+    label: codeName,
+    name: codeName,
     type: config.streamingSource ? 'STREAMING' : 'BATCH',
     dataSpaceName: config.dataspace,
   };
@@ -662,10 +659,13 @@ function defaultCreateDeployment(connection: Connection): NativeDeployDeps['crea
       label: metadata.name,
       name: metadata.name,
       description: metadata.description,
-      version: metadata.version,
       computeType: metadata.computeType,
       codeType: metadata.codeType,
     };
+
+    if (metadata.version) {
+      body.version = metadata.version;
+    }
     if (metadata.functionInvokeOptions && metadata.functionInvokeOptions.length > 0) {
       body.functionInvokeOptions = metadata.functionInvokeOptions;
     }
@@ -807,7 +807,7 @@ async function entrypointIsStreaming(entrypointPath: string): Promise<boolean> {
  * without performing real Data Cloud REST calls or uploads.
  */
 export class NativeDeployer {
-  public static async deploy(
+  public static async deployCode(
     opts: NativeDeployOptions,
     overrides: Partial<NativeDeployDeps> = {}
   ): Promise<NativeDeployResult> {
@@ -902,16 +902,8 @@ export class NativeDeployer {
     await deps.uploadZip(deployment.fileUploadUrl, path.resolve(ZIP_FILE_NAME));
 
     log(messages.getMessage('info.waitingForDeployment'));
-    if (packageType === 'script') {
-      log(messages.getMessage('info.waitingForDeploymentScriptNote'));
-    }
-    const status = await waitForDeployment(metadata.name, deps, createStatusReporter(log, deps.now));
 
-    if (packageType === 'script') {
-      log(messages.getMessage('info.creatingDataTransform'));
-      const body = buildDataTransformBody(metadata, config as DataTransformConfig);
-      await deps.createDataTransform(body);
-    }
+    const status = await waitForDeployment(metadata.name, deps, createStatusReporter(log, deps.now));
 
     return {
       success: true,
@@ -920,5 +912,25 @@ export class NativeDeployer {
       version: deployment.version,
       status,
     };
+  }
+
+  public static async deploy(
+    opts: NativeDeployOptions,
+    overrides: Partial<NativeDeployDeps> = {}
+  ): Promise<NativeDeployResult> {
+    const log = opts.log ?? ((): void => {});
+    const deployResponse = await this.deployCode(opts, overrides);
+    const baseDir = findBaseDirectory(opts.packageDir);
+    const packageType = await getPackageType(baseDir);
+
+    if (packageType === 'script') {
+      const config = await getConfig(opts.packageDir, packageType);
+      log(messages.getMessage('info.creatingDataTransform'));
+      const body = buildDataTransformBody(deployResponse.name, config as DataTransformConfig);
+      const deps = buildDefaultDeps(opts.connection, overrides);
+      await deps.createDataTransform(body);
+    }
+
+    return deployResponse;
   }
 }
