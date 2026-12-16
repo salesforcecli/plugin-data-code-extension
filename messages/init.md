@@ -74,7 +74,9 @@ Feature flag for function initialization (function packages only).
 
 # flags.useInFeature.description
 
-Configuration for which feature this function will be used in. SearchIndexChunking is the only valid option and is used by default if not specified.
+Which feature this function is used in: SearchIndexChunking (splits documents into chunks for a search index; the default) or AgentforceScorer (scores a single Agentforce session). Each feature starts from its own template, including a sample payload/tests/test.json for 'function run'.
+
+AgentforceScorer requires a salesforce-data-customcode version that ships the agentforce_scorer template.
 
 # flags.useInFeatureScript.summary
 

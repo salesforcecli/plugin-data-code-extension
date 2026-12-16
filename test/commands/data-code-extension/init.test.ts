@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import { TestContext } from '@salesforce/core/testSetup';
@@ -282,6 +282,19 @@ describe('data-code-extension init commands', () => {
     }
   });
 
+  it('function init rejects an invalid --use-in-feature value and lists the function features', async () => {
+    // Deterministic: oclif validates the `options` list during parse.
+    try {
+      await FunctionInit.run(['--package-dir', './test-bad-feature', '--use-in-feature', 'BatchTransform']);
+      expect.fail('Should have thrown for an invalid --use-in-feature value');
+    } catch (error) {
+      expect(error).to.be.instanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).to.include('SearchIndexChunking');
+      expect(message).to.include('AgentforceScorer');
+    }
+  });
+
   describe('with a stubbed environment', () => {
     let root: string;
     let checkPackageStub: sinon.SinonStub;
@@ -307,6 +320,17 @@ describe('data-code-extension init commands', () => {
         path.join(sdk, 'config.yaml'),
         'reader_config:\n  type_config_name: R\nwriter_config:\n  type_config_name: W\n'
       );
+      // Function template with both feature folders, as the SDK ships them.
+      for (const [folder, marker] of [
+        ['chunking', 'chunking entrypoint'],
+        ['agentforce_scorer', 'scorer entrypoint'],
+      ]) {
+        const payload = path.join(sdk, 'templates', 'function', folder, 'payload');
+        mkdirSync(path.join(payload, 'tests'), { recursive: true });
+        writeFileSync(path.join(payload, 'entrypoint.py'), `# ${marker}\n`);
+        writeFileSync(path.join(payload, 'config.json'), '{}');
+        writeFileSync(path.join(payload, 'tests', 'test.json'), '{}');
+      }
 
       $$.SANDBOX.stub(PythonChecker, 'checkPython311').resolves({
         command: 'python3',
@@ -358,6 +382,26 @@ describe('data-code-extension init commands', () => {
         .join('\n');
       expect(warned).to.include('streamingSource.name');
       expect(warned).to.include(path.join(packageDir, 'payload', 'config.json'));
+    });
+
+    it('function init -u AgentforceScorer scaffolds the scorer template only', async () => {
+      const packageDir = path.join(root, 'scorer');
+      const result = await FunctionInit.run(['--package-dir', packageDir, '--use-in-feature', 'AgentforceScorer']);
+
+      expect(result.success).to.be.true;
+      expect(result.codeType).to.equal('function');
+      expect(readFileSync(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8')).to.include('scorer entrypoint');
+      expect(existsSync(path.join(packageDir, 'payload', 'tests', 'test.json'))).to.be.true;
+      expect(existsSync(path.join(packageDir, 'agentforce_scorer'))).to.be.false;
+      expect(existsSync(path.join(packageDir, 'chunking'))).to.be.false;
+    });
+
+    it('function init defaults to SearchIndexChunking without the scorer folder', async () => {
+      const packageDir = path.join(root, 'chunking');
+      await FunctionInit.run(['--package-dir', packageDir]);
+
+      expect(readFileSync(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8')).to.include('chunking entrypoint');
+      expect(existsSync(path.join(packageDir, 'agentforce_scorer'))).to.be.false;
     });
 
     it('does not warn after a BatchTransform init', async () => {

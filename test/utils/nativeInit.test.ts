@@ -26,14 +26,35 @@ import { executeNativeInit } from '../../src/utils/nativeInit.js';
 // without depending on the installed Python package, each test builds a fake
 // package layout in a temp dir and points init at it.
 
-// Sample request shipped in the chunking template; init must copy it verbatim.
+// Sample requests shipped in the feature templates; init must copy them verbatim.
 const TEMPLATE_TEST_JSON = { input: [{ text: 'sample text from template' }] };
+const SCORER_TEST_JSON = { session: { sessionState: { sessionId: 'sample-session' }, runs: [] } };
+
+const SCORER_ENTRYPOINT = [
+  'from datacustomcode.function import Runtime',
+  'from datacustomcode.function.feature_types.agentforce_scorer import (',
+  '    AgentforceScorerV1Request,',
+  '    AgentforceScorerV1Response,',
+  ')',
+  '',
+  '# scorer entrypoint',
+  'def function(',
+  '    request: AgentforceScorerV1Request, runtime: Runtime',
+  ') -> AgentforceScorerV1Response:',
+  '    return AgentforceScorerV1Response(outputs=[])',
+  '',
+].join('\n');
 
 type FakePackageOptions = {
   scriptEntrypoint?: string;
   scriptConfig?: Record<string, unknown>;
-  functionEntrypoint?: string;
-  functionConfig?: Record<string, unknown>;
+  /**
+   * Function template layout. Both have a shared `payload/` (entrypoint, config.json,
+   * utility.py), a shared `example/` folder, and a `chunking/` overlay. `sdk8` (default)
+   * also ships the `agentforce_scorer/` overlay (forcedotcom/datacloud-customcode-python-sdk#194);
+   * `sdk7` (released SDK 7.x) doesn't.
+   */
+  functionLayout?: 'sdk8' | 'sdk7';
   /** Include the SDK 7.0.0+ streaming example and run config.yaml (default true). */
   streaming?: boolean;
 };
@@ -100,28 +121,42 @@ async function buildFakePythonPackage(opts: FakePackageOptions = {}): Promise<st
     await fs.writeFile(path.join(root, 'datacustomcode', 'config.yaml'), SDK_CONFIG_YAML);
   }
 
-  // function template (base + chunking feature subdir)
-  const functionPayload = path.join(templates, 'function', 'payload');
-  await fs.mkdir(functionPayload, { recursive: true });
-  await fs.writeFile(
-    path.join(functionPayload, 'entrypoint.py'),
-    opts.functionEntrypoint ??
-      [
-        'from datacustomcode.function import Runtime',
-        '',
-        'def function(request, runtime: Runtime):',
-        '    return {}',
-        '',
-      ].join('\n')
-  );
-  await fs.writeFile(path.join(functionPayload, 'config.json'), JSON.stringify(opts.functionConfig ?? {}, null, 2));
+  // function template
+  const functionDir = path.join(templates, 'function');
+  await fs.mkdir(functionDir, { recursive: true });
+  await fs.writeFile(path.join(functionDir, 'requirements.txt'), 'pydantic\n');
 
-  const chunkingPayload = path.join(templates, 'function', 'chunking', 'payload');
-  await fs.mkdir(chunkingPayload, { recursive: true });
+  const chunkingPayload = path.join(functionDir, 'chunking', 'payload');
+  await fs.mkdir(path.join(chunkingPayload, 'tests'), { recursive: true });
   await fs.writeFile(path.join(chunkingPayload, 'entrypoint.py'), '# chunking entrypoint\n');
   await fs.writeFile(path.join(chunkingPayload, 'config.json'), '{}');
-  await fs.mkdir(path.join(chunkingPayload, 'tests'), { recursive: true });
   await fs.writeFile(path.join(chunkingPayload, 'tests', 'test.json'), JSON.stringify(TEMPLATE_TEST_JSON, null, 2));
+
+  const sharedPayload = path.join(functionDir, 'payload');
+  await fs.mkdir(sharedPayload, { recursive: true });
+  await fs.writeFile(
+    path.join(sharedPayload, 'entrypoint.py'),
+    [
+      'from datacustomcode.function import Runtime',
+      '',
+      'def function(request, runtime: Runtime):',
+      '    return {}',
+      '',
+    ].join('\n')
+  );
+  await fs.writeFile(path.join(sharedPayload, 'config.json'), '{}');
+  await fs.writeFile(path.join(sharedPayload, 'utility.py'), '# chunking utility\n');
+  await fs.mkdir(path.join(functionDir, 'example', 'chunking_with_llm'), { recursive: true });
+
+  if ((opts.functionLayout ?? 'sdk8') === 'sdk8') {
+    const scorerDir = path.join(functionDir, 'agentforce_scorer');
+    const scorerPayload = path.join(scorerDir, 'payload');
+    await fs.mkdir(path.join(scorerPayload, 'tests'), { recursive: true });
+    await fs.writeFile(path.join(scorerPayload, 'entrypoint.py'), SCORER_ENTRYPOINT);
+    await fs.writeFile(path.join(scorerPayload, 'config.json'), '{}');
+    await fs.writeFile(path.join(scorerPayload, 'tests', 'test.json'), JSON.stringify(SCORER_TEST_JSON, null, 2));
+    await fs.writeFile(path.join(scorerDir, 'requirements.txt'), 'pydantic\n');
+  }
 
   return root;
 }
@@ -414,31 +449,24 @@ describe('executeNativeInit', () => {
     expect(copied).to.deep.equal(TEMPLATE_TEST_JSON);
   });
 
-  it('does not write test.json for an unknown feature', async () => {
+  it('rejects an unknown function use-in-feature before creating anything', async () => {
     const packageDir = path.join(workdir, 'my-function-other');
-
-    const result = await executeNativeInit({
+    const err = await expectInitError({
       codeType: 'function',
       packageDir,
       pythonPackageLocation,
       pythonPackageVersion: '1.2.3',
       useInFeature: 'UnknownFeature',
     });
-
-    expect(result.filesCreated).to.deep.equal([packageDir]);
-    let testsDirExists = true;
-    try {
-      await fs.access(path.join(packageDir, 'payload', 'tests'));
-    } catch {
-      testsDirExists = false;
-    }
-    expect(testsDirExists).to.be.false;
+    expect(err.name).to.equal('InvalidUseInFeature');
+    expect(err.message).to.include('SearchIndexChunking, AgentforceScorer');
+    await expectMissing(packageDir);
   });
 
-  it('initializes a function package without useInFeature (no feature overlay)', async () => {
-    const packageDir = path.join(workdir, 'my-function-bare');
+  it('defaults a function package without useInFeature to SearchIndexChunking', async () => {
+    const packageDir = path.join(workdir, 'my-function-default');
 
-    const result = await executeNativeInit({
+    await executeNativeInit({
       codeType: 'function',
       packageDir,
       pythonPackageLocation,
@@ -446,11 +474,87 @@ describe('executeNativeInit', () => {
       // useInFeature intentionally omitted
     });
 
-    expect(result.filesCreated).to.deep.equal([packageDir]);
-    // Base function entrypoint copied (no chunking overlay).
     const entrypoint = await fs.readFile(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8');
-    expect(entrypoint).to.include('def function(request, runtime: Runtime)');
-    expect(entrypoint).to.not.include('chunking entrypoint');
+    expect(entrypoint).to.include('chunking entrypoint');
+  });
+
+  it('initializes an AgentforceScorer function package from its own template', async () => {
+    const packageDir = path.join(workdir, 'my-scorer');
+
+    const result = await executeNativeInit({
+      codeType: 'function',
+      packageDir,
+      pythonPackageLocation,
+      pythonPackageVersion: '1.2.3',
+      useInFeature: 'AgentforceScorer',
+    });
+
+    expect(result.filesCreated).to.deep.equal([packageDir]);
+    const sdkConfig = JSON.parse(
+      await fs.readFile(path.join(packageDir, '.datacustomcode_proj', 'sdk_config.json'), 'utf8')
+    ) as { type: string };
+    expect(sdkConfig.type).to.equal('function');
+    const config = JSON.parse(await fs.readFile(result.configPath, 'utf8')) as Record<string, unknown>;
+    expect(config).to.deep.equal({ entryPoint: 'entrypoint.py' });
+
+    const entrypoint = await fs.readFile(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8');
+    expect(entrypoint).to.equal(SCORER_ENTRYPOINT);
+    const copied = JSON.parse(
+      await fs.readFile(path.join(packageDir, 'payload', 'tests', 'test.json'), 'utf8')
+    ) as unknown;
+    expect(copied).to.deep.equal(SCORER_TEST_JSON);
+    expect(await fs.readFile(path.join(packageDir, 'requirements.txt'), 'utf8')).to.equal('pydantic\n');
+
+    // As in the SDK's own init, the shared template comes along, but no feature folder does.
+    expect(await fs.readFile(path.join(packageDir, 'payload', 'utility.py'), 'utf8')).to.include('chunking utility');
+    await fs.access(path.join(packageDir, 'example', 'chunking_with_llm'));
+    await expectMissing(path.join(packageDir, 'chunking'));
+    await expectMissing(path.join(packageDir, 'agentforce_scorer'));
+  });
+
+  for (const layout of ['sdk8', 'sdk7'] as const) {
+    it(`initializes a SearchIndexChunking package without other features' files (${layout} layout)`, async () => {
+      pythonPackageLocation = await buildFakePythonPackage({ functionLayout: layout });
+      const packageDir = path.join(workdir, `my-chunking-${layout}`);
+
+      await executeNativeInit({
+        codeType: 'function',
+        packageDir,
+        pythonPackageLocation,
+        pythonPackageVersion: '1.2.3',
+        useInFeature: 'SearchIndexChunking',
+      });
+
+      const entrypoint = await fs.readFile(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8');
+      expect(entrypoint).to.include('chunking entrypoint');
+      expect(await fs.readFile(path.join(packageDir, 'payload', 'utility.py'), 'utf8')).to.include('chunking utility');
+      const copied = JSON.parse(
+        await fs.readFile(path.join(packageDir, 'payload', 'tests', 'test.json'), 'utf8')
+      ) as unknown;
+      expect(copied).to.deep.equal(TEMPLATE_TEST_JSON);
+      await expectMissing(path.join(packageDir, 'agentforce_scorer'));
+      await expectMissing(path.join(packageDir, 'chunking'));
+    });
+  }
+
+  it('throws InitFeatureTemplateNotFound for AgentforceScorer on an SDK without its template', async () => {
+    pythonPackageLocation = await buildFakePythonPackage({ functionLayout: 'sdk7' });
+    const packageDir = path.join(workdir, 'my-scorer-old-sdk');
+
+    const err = await expectInitError({
+      codeType: 'function',
+      packageDir,
+      pythonPackageLocation,
+      pythonPackageVersion: '7.1.0',
+      useInFeature: 'AgentforceScorer',
+    });
+
+    expect(err.name).to.equal('InitFeatureTemplateNotFound');
+    expect(err.message).to.include('version 7.1.0');
+    expect(err.message).to.include('AgentforceScorer');
+    expect(err.message).to.include(path.join('function', 'agentforce_scorer'));
+    expect((err as Error & { actions?: string[] }).actions?.join('\n')).to.include('pip install --upgrade');
+    await expectMissing(packageDir);
   });
 
   it('handles a feature mapping whose template directory is absent on disk', async () => {
