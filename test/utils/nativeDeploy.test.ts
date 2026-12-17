@@ -1021,7 +1021,7 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
     );
 
     expect(result.codeType).to.equal('function');
-    expect(createdMetadata[0].invokeOptions).to.deep.equal(['UnstructuredChunking']);
+    expect(createdMetadata[0].invokeOptions).to.deep.equal(['SearchIndexChunking']);
     expect(createdMetadata[0].functionInvokeOptions).to.equal(undefined);
     expect(order).to.not.include('createDataTransform');
     await fs.rm(dir, { recursive: true, force: true });
@@ -1315,7 +1315,7 @@ describe('nativeDeploy.NativeDeployer.update', () => {
         )
     );
     expect(result.codeType).to.equal('function');
-    expect(updatedMetadata[0].invokeOptions).to.deep.equal(['UnstructuredChunking']);
+    expect(updatedMetadata[0].invokeOptions).to.deep.equal(['SearchIndexChunking']);
     expect(updatedMetadata[0].functionInvokeOptions).to.equal(undefined);
   });
 
