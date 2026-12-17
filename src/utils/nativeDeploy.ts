@@ -51,11 +51,8 @@ const DEFAULT_NETWORK = 'default';
 export const COMPUTE_TYPES = ['Standard_L', 'Standard_XL', 'Standard_2XL', 'Standard_4XL'] as const;
 export const DEFAULT_COMPUTE_TYPE = 'Standard_2XL';
 
-// Mirror of the two lookup tables in `datacustomcode/constants.py` that the
+// Mirror of the lookup table in `datacustomcode/constants.py` that the
 // function-deploy path relies on.
-const USE_IN_FEATURE_MAPPING_FOR_CONNECT_API: Record<string, string> = {
-  SearchIndexChunking: 'UnstructuredChunking',
-};
 const REQUEST_TYPE_TO_FEATURE: Record<string, string> = {
   SearchIndexChunkingV1Request: 'SearchIndexChunking',
   SearchIndexChunkingV1Response: 'SearchIndexChunking',
@@ -970,7 +967,7 @@ async function prepareDeployment(
       throw new SfError(messages.getMessage('error.functionSignatureMismatch'), 'FunctionSignatureMismatch');
     }
     functionFeature = feature;
-    metadata.invokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
+    metadata.invokeOptions = [feature];
   }
 
   // Validate config.json up front so a bad package fails before any API call.
