@@ -1,3 +1,9 @@
+## [2.1.1](https://github.com/salesforcecli/plugin-data-code-extension/compare/2.1.0...2.1.1) (2026-12-17)
+
+### Bug Fixes
+
+- fix e2e test ([feac543](https://github.com/salesforcecli/plugin-data-code-extension/commit/feac543c461fb90ef487796b7a72d12944a28ce4))
+
 # [2.1.0](https://github.com/salesforcecli/plugin-data-code-extension/compare/2.0.1...2.1.0) (2026-12-15)
 
 ### Features
