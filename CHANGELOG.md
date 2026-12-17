@@ -1,3 +1,9 @@
+## [2.1.2](https://github.com/salesforcecli/plugin-data-code-extension/compare/2.1.1...2.1.2) (2026-12-17)
+
+### Bug Fixes
+
+- use SearchIndexChunking for invokeOption value ([ea2ac10](https://github.com/salesforcecli/plugin-data-code-extension/commit/ea2ac1029852f1893f0db71f27307f604562f8ff))
+
 ## [2.1.1](https://github.com/salesforcecli/plugin-data-code-extension/compare/2.1.0...2.1.1) (2026-12-17)
 
 ### Bug Fixes
