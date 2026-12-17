@@ -1,7 +1,7 @@
 [
   {
     "method": "POST",
-    "path": "/services/data/v63.0/ssot/data-custom-code",
+    "path": "/services/data/v67.0/ssot/data-custom-code",
     "body": {
       "label": "smoke_function",
       "name": "smoke_function",
@@ -9,7 +9,7 @@
       "version": "1.0.0",
       "computeType": "Standard_2XL",
       "codeType": "function",
-      "functionInvokeOptions": ["UnstructuredChunking"]
+      "invokeOptions": ["UnstructuredChunking"]
     }
   },
   {

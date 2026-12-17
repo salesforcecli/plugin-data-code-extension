@@ -970,7 +970,7 @@ async function prepareDeployment(
       throw new SfError(messages.getMessage('error.functionSignatureMismatch'), 'FunctionSignatureMismatch');
     }
     functionFeature = feature;
-    metadata.functionInvokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
+    metadata.invokeOptions = [USE_IN_FEATURE_MAPPING_FOR_CONNECT_API[feature] ?? feature];
   }
 
   // Validate config.json up front so a bad package fails before any API call.
