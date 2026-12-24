@@ -44,7 +44,7 @@ export default class Init extends InitBase<FunctionInitFlags> {
       char: 'u',
       summary: messages.getMessage('flags.useInFeature.summary'),
       description: messages.getMessage('flags.useInFeature.description'),
-      options: ['SearchIndexChunking'],
+      options: ['SearchIndexChunking', 'KnowledgeHarmonizationPostProcessing'],
       default: 'SearchIndexChunking',
       required: false,
     }),

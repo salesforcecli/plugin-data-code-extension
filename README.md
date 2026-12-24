@@ -168,13 +168,13 @@ Initialize the Data Code Extension function package.
 
 ```
 USAGE
-  $ sf data-code-extension function init -p <value> [--flags-dir <value>] [-u SearchIndexChunking]
+  $ sf data-code-extension function init -p <value> [--flags-dir <value>] [-u SearchIndexChunking|KnowledgeHarmonizationPostProcessing]
 
 FLAGS
   -p, --package-dir=<value>      (required) Directory path where the package will be created.
   -u, --use-in-feature=<option>  [default: SearchIndexChunking] Feature flag for function initialization (function
                                  packages only).
-                                 <options: SearchIndexChunking>
+                                 <options: SearchIndexChunking|KnowledgeHarmonizationPostProcessing>
 
 GLOBAL FLAGS
   --flags-dir=<value>  Import flag values from a directory.
@@ -194,10 +194,10 @@ FLAG DESCRIPTIONS
 
     The directory path where the new package will be initialized. The directory will be created if it doesn't exist.
 
-  -u, --use-in-feature=SearchIndexChunking  Feature flag for function initialization (function packages only).
+  -u, --use-in-feature=SearchIndexChunking|KnowledgeHarmonizationPostProcessing  Feature flag for function initialization (function packages only).
 
-    Configuration for which feature this function will be used in. SearchIndexChunking is the only valid option and is
-    used by default if not specified.
+    Configuration for which feature this function will be used in. SearchIndexChunking (the default) or
+    KnowledgeHarmonizationPostProcessing.
 ```
 
 _See code: [src/commands/data-code-extension/function/init.ts](https://github.com/salesforcecli/plugin-data-code-extension/blob/2.1.2/src/commands/data-code-extension/function/init.ts)_
