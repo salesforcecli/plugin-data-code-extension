@@ -53,9 +53,15 @@ export const DEFAULT_COMPUTE_TYPE = 'Standard_2XL';
 
 // Mirror of the lookup table in `datacustomcode/constants.py` that the
 // function-deploy path relies on.
+// Request and response type names map to the Connect API invokeOptions value.
+// Knowledge Harmonization uses the feature name itself (see
+// FUNCTION_INVOKE_OPTIONS_FEATURES in datacustomcode/constants.py). Search index
+// chunking keeps the same name on this path.
 const REQUEST_TYPE_TO_FEATURE: Record<string, string> = {
   SearchIndexChunkingV1Request: 'SearchIndexChunking',
   SearchIndexChunkingV1Response: 'SearchIndexChunking',
+  KnowledgeHarmonizationPostProcessingV1Request: 'KnowledgeHarmonizationPostProcessing',
+  KnowledgeHarmonizationPostProcessingV1Response: 'KnowledgeHarmonizationPostProcessing',
 };
 
 // Deployment statuses that mean the deployment will never reach "Deployed".

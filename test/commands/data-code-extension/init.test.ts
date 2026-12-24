@@ -115,6 +115,12 @@ describe('data-code-extension init commands', () => {
     }
   });
 
+  it('accepts KnowledgeHarmonizationPostProcessing as a function use-in-feature', () => {
+    const flag = FunctionInit.flags['use-in-feature'];
+    expect(flag.options).to.include('KnowledgeHarmonizationPostProcessing');
+    expect(flag.default).to.equal('SearchIndexChunking');
+  });
+
   it('runs function init command successfully', async () => {
     try {
       const result = await FunctionInit.run([

@@ -58,6 +58,8 @@ const SDK_RUN_CONFIG_FILE = 'config.yaml';
 
 const FEATURE_TEMPLATE_MAPPING: Readonly<Record<string, string>> = {
   SearchIndexChunking: 'chunking',
+  // Must match FEATURE_TEMPLATE_MAPPING in datacustomcode/constants.py.
+  KnowledgeHarmonizationPostProcessing: 'knowledge_harmonization_post_processing',
 };
 
 const FEATURE_TEMPLATE_DIRS = new Set<string>(Object.values(FEATURE_TEMPLATE_MAPPING));

@@ -45,6 +45,21 @@ const CHUNKING_ENTRYPOINT = [
   '',
 ].join('\n');
 
+const KNOWLEDGE_HARMONIZATION_ENTRYPOINT = [
+  'from datacustomcode.function import Runtime',
+  'from my.models import (',
+  '    KnowledgeHarmonizationPostProcessingV1Request,',
+  '    KnowledgeHarmonizationPostProcessingV1Response,',
+  ')',
+  '',
+  'def function(',
+  '    request: KnowledgeHarmonizationPostProcessingV1Request,',
+  '    runtime: Runtime,',
+  ') -> KnowledgeHarmonizationPostProcessingV1Response:',
+  '    return KnowledgeHarmonizationPostProcessingV1Response()',
+  '',
+].join('\n');
+
 const SCRIPT_DLO_CONFIG = {
   entryPoint: 'entrypoint.py',
   sdkVersion: '1.0.0',
@@ -184,6 +199,14 @@ describe('nativeDeploy.inferUseInFeature', () => {
     const entrypoint = path.join(dir, 'entrypoint.py');
     await fs.writeFile(entrypoint, CHUNKING_ENTRYPOINT);
     expect(await inferUseInFeature(entrypoint)).to.equal('SearchIndexChunking');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('returns KnowledgeHarmonizationPostProcessing when both types map to it', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'infer-kh-'));
+    const entrypoint = path.join(dir, 'entrypoint.py');
+    await fs.writeFile(entrypoint, KNOWLEDGE_HARMONIZATION_ENTRYPOINT);
+    expect(await inferUseInFeature(entrypoint)).to.equal('KnowledgeHarmonizationPostProcessing');
     await fs.rm(dir, { recursive: true, force: true });
   });
 
@@ -1024,6 +1047,31 @@ describe('nativeDeploy.NativeDeployer.deploy', () => {
     expect(createdMetadata[0].invokeOptions).to.deep.equal(['SearchIndexChunking']);
     expect(createdMetadata[0].functionInvokeOptions).to.equal(undefined);
     expect(order).to.not.include('createDataTransform');
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  it('sends KnowledgeHarmonizationPostProcessing as invokeOptions', async () => {
+    const { dir, packageDir } = await makePackage({
+      packageType: 'function',
+      config: { entryPoint: 'entrypoint.py' },
+      entrypoint: KNOWLEDGE_HARMONIZATION_ENTRYPOINT,
+    });
+    const { deps, createdMetadata } = recordingDeps();
+
+    await NativeDeployer.deploy(
+      {
+        name: 'my_fn',
+        version: '1.0.0',
+        description: 'd',
+        packageDir,
+        cpuSize: 'Standard_L',
+        connection: dummyConnection,
+      },
+      deps
+    );
+
+    expect(createdMetadata[0].invokeOptions).to.deep.equal(['KnowledgeHarmonizationPostProcessing']);
+    expect(createdMetadata[0].functionInvokeOptions).to.equal(undefined);
     await fs.rm(dir, { recursive: true, force: true });
   });
 

@@ -123,6 +123,11 @@ async function buildFakePythonPackage(opts: FakePackageOptions = {}): Promise<st
   await fs.mkdir(path.join(chunkingPayload, 'tests'), { recursive: true });
   await fs.writeFile(path.join(chunkingPayload, 'tests', 'test.json'), JSON.stringify(TEMPLATE_TEST_JSON, null, 2));
 
+  const harmonizationPayload = path.join(templates, 'function', 'knowledge_harmonization_post_processing', 'payload');
+  await fs.mkdir(harmonizationPayload, { recursive: true });
+  await fs.writeFile(path.join(harmonizationPayload, 'entrypoint.py'), '# knowledge harmonization entrypoint\n');
+  await fs.writeFile(path.join(harmonizationPayload, 'config.json'), '{}');
+
   return root;
 }
 
@@ -412,6 +417,23 @@ describe('executeNativeInit', () => {
       await fs.readFile(path.join(packageDir, 'payload', 'tests', 'test.json'), 'utf8')
     ) as unknown;
     expect(copied).to.deep.equal(TEMPLATE_TEST_JSON);
+  });
+
+  it('initializes a function package with the knowledge harmonization overlay', async () => {
+    const packageDir = path.join(workdir, 'my-kh-function');
+
+    const result = await executeNativeInit({
+      codeType: 'function',
+      packageDir,
+      pythonPackageLocation,
+      pythonPackageVersion: '1.2.3',
+      useInFeature: 'KnowledgeHarmonizationPostProcessing',
+    });
+
+    const entrypoint = await fs.readFile(path.join(packageDir, 'payload', 'entrypoint.py'), 'utf8');
+    expect(entrypoint).to.include('knowledge harmonization entrypoint');
+    expect(entrypoint).to.not.include('chunking entrypoint');
+    expect(result.configPath).to.equal(path.join(packageDir, 'payload', 'config.json'));
   });
 
   it('does not write test.json for an unknown feature', async () => {

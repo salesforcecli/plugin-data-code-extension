@@ -218,7 +218,7 @@ API name '%s' must begin with a letter. The name can only contain underscores an
 
 # error.functionSignatureMismatch
 
-Function signature does not match a supported type. Use SearchIndexChunkingV1Request and SearchIndexChunkingV1Response in the function signature.
+Function signature does not match a supported type. Use SearchIndexChunkingV1Request and SearchIndexChunkingV1Response, or KnowledgeHarmonizationPostProcessingV1Request and KnowledgeHarmonizationPostProcessingV1Response, in the function signature.
 
 # error.configNotFound
 

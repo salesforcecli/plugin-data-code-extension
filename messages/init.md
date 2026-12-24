@@ -22,6 +22,10 @@ Initializes the Data Code Extension by checking system requirements and setting 
 
   <%= config.bin %> data-code-extension function init --package-dir ./my-function-package --use-in-feature SearchIndexChunking
 
+- Initialize a Knowledge Harmonization post-processing function:
+
+  <%= config.bin %> data-code-extension function init --package-dir ./my-function-package --use-in-feature KnowledgeHarmonizationPostProcessing
+
 # examples.script
 
 - Initialize a script package:
@@ -74,7 +78,7 @@ Feature flag for function initialization (function packages only).
 
 # flags.useInFeature.description
 
-Configuration for which feature this function will be used in. SearchIndexChunking is the only valid option and is used by default if not specified.
+Configuration for which feature this function will be used in. SearchIndexChunking (the default) or KnowledgeHarmonizationPostProcessing.
 
 # flags.useInFeatureScript.summary
 
